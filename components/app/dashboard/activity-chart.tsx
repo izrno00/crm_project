@@ -31,11 +31,10 @@ export function ActivityChart({ data, summary }: { data: ChartPoint[]; summary: 
           tickLine={false}
           axisLine={false}
           tickMargin={8}
-          minTickGap={28}
-          interval="preserveStartEnd"
+          interval={0}
         />
         <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-        <Bar dataKey="inquiries" fill="var(--color-inquiries)" radius={4} />
+        <Bar dataKey="inquiries" fill="var(--color-inquiries)" radius={4} maxBarSize={48} />
       </BarChart>
     </ChartContainer>
   );

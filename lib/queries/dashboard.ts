@@ -37,12 +37,13 @@ export const getDashboardStats = cache(async (): Promise<DashboardStats> => {
 
 export type ActivityDay = { day: string; inquiries: number };
 
-// Inquiries per day for the last 30 days, in the business timezone. Archived ones are left out.
+// Inquiries per day for the last 7 days, in the business timezone, ending today. That always
+// covers the current Monday to Sunday week, which `currentWeek()` picks out. Archived ones are left out.
 export const getInquiryActivity = cache(async (): Promise<ActivityDay[]> => {
   const { supabase, business } = await requireBusiness();
   const { data, error } = await supabase.rpc("get_inquiry_activity", {
     p_business_id: business.id,
-    p_days: 30,
+    p_days: 7,
   });
   if (error) throw error;
   return (data ?? []).map((row) => ({ day: row.day, inquiries: Number(row.inquiries) }));
@@ -97,7 +98,8 @@ export async function getRecentInquiries(): Promise<InquirySummary[]> {
   return present((data ?? []).map(toSummary));
 }
 
-// Unanswered, non-archived inquiries, oldest first (DASH-4). Includes New and Awaiting response.
+// The 3 oldest unanswered, non-archived inquiries (DASH-4). Includes New and Awaiting response.
+// Three rows is what fits the card without scrolling.
 export async function getNeedsAttention(): Promise<InquirySummary[]> {
   const { supabase, business } = await requireBusiness();
   const { data, error } = await supabase
@@ -107,7 +109,7 @@ export async function getNeedsAttention(): Promise<InquirySummary[]> {
     .is("answered_at", null)
     .is("archived_at", null)
     .order("created_at", { ascending: true })
-    .limit(5);
+    .limit(3);
   if (error) throw error;
   return present((data ?? []).map(toSummary));
 }
@@ -130,7 +132,7 @@ export type ActivityEvent = {
   subject: string;
 };
 
-// The last 10 events for the business (DASH-5).
+// The last 6 events for the business (DASH-5). Six rows is what fits the card without scrolling.
 export async function getActivityFeed(): Promise<ActivityEvent[]> {
   const { supabase, business } = await requireBusiness();
   const { data, error } = await supabase
@@ -138,7 +140,7 @@ export async function getActivityFeed(): Promise<ActivityEvent[]> {
     .select("id, type, created_at, inquiry_id, inquiry:inquiries(customer_name, subject)")
     .eq("business_id", business.id)
     .order("created_at", { ascending: false })
-    .limit(10);
+    .limit(6);
   if (error) throw error;
 
   return (data ?? []).map((row) => {

@@ -588,10 +588,10 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 | Section | Query |
 |---|---|
 | Stat cards | `rpc('get_dashboard_stats', { p_business_id })`. Each card links to `/inquiries?status=…` |
-| 30-day chart | `rpc('get_inquiry_activity', { p_business_id, p_days: 30 })` → shadcn `chart` (bar) |
+| Weekly chart | `rpc('get_inquiry_activity', { p_business_id, p_days: 7 })` (the last 7 days, ending today in the business timezone) → `currentWeek()` in `lib/activity-week.ts` picks the current Monday to Sunday week and fills days after today with 0 → shadcn `chart` (bar), labelled Mon … Sun (agreed 2026-11-20, PRD DASH-2) |
 | Recent inquiries | `inquiries_view`, `archived_at is null`, order `created_at desc`, limit 5 |
-| Needs attention | `inquiries_view`, `answered_at is null and archived_at is null`, order `created_at asc`, limit 5, plus a link to `/inquiries?status=unanswered&sort=asc` (oldest first, matching the card) |
-| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 10 |
+| Needs attention | `inquiries_view`, `answered_at is null and archived_at is null`, order `created_at asc`, limit 3, plus a link to `/inquiries?status=unanswered&sort=asc` (oldest first, matching the card) |
+| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 6 |
 | Empty state | When `total = 0`: a shadcn `Empty` linking to Settings → Integration |
 
 ### 11.3 Inquiry list (`/inquiries`)

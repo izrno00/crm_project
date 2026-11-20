@@ -19,12 +19,12 @@ export async function ActivityFeed() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle role="heading" aria-level={2} className="font-sans">
           {t.title}
         </CardTitle>
         <CardDescription>{t.description}</CardDescription>
       </CardHeader>
-      <CardContent className="px-2">
+      <CardContent className="flex-1 px-2">
         {events.length === 0 ? (
           <p className="px-3 text-sm text-muted-foreground">{t.empty}</p>
         ) : (

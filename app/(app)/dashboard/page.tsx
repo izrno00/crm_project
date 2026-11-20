@@ -22,7 +22,7 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
-        <h1 className="font-heading text-3xl font-medium">{t.title}</h1>
+        <h1 className="font-sans text-3xl font-medium">{t.title}</h1>
         <Suspense fallback={<Skeleton className="h-5 w-64 rounded-full" />}>
           <Welcome />
         </Suspense>
@@ -52,26 +52,32 @@ async function DashboardSections() {
 
   return (
     <>
-      <div className="grid items-start gap-6 lg:grid-cols-3">
+      {/* From lg up the left card sets the row height. The right card is taken out of the flow
+          (absolute, filling its cell) so it matches that height and scrolls its list if needed. */}
+      <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <Suspense fallback={<CardSkeleton className="h-96" />}>
             <ActivitySection />
           </Suspense>
         </div>
-        <Suspense fallback={<CardSkeleton className="h-96" />}>
-          <NeedsAttention />
-        </Suspense>
+        <div className="lg:relative lg:*:absolute lg:*:inset-0">
+          <Suspense fallback={<CardSkeleton className="h-96 lg:h-auto" />}>
+            <NeedsAttention />
+          </Suspense>
+        </div>
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <Suspense fallback={<CardSkeleton className="h-96" />}>
             <RecentInquiries />
           </Suspense>
         </div>
-        <Suspense fallback={<CardSkeleton className="h-96" />}>
-          <ActivityFeed />
-        </Suspense>
+        <div className="lg:relative lg:*:absolute lg:*:inset-0">
+          <Suspense fallback={<CardSkeleton className="h-96 lg:h-auto" />}>
+            <ActivityFeed />
+          </Suspense>
+        </div>
       </div>
     </>
   );

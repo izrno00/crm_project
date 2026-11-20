@@ -13,7 +13,7 @@ export function DashboardEmpty() {
         <EmptyMedia variant="icon">
           <RiInboxLine />
         </EmptyMedia>
-        <EmptyTitle className="font-heading text-xl font-medium">{t.title}</EmptyTitle>
+        <EmptyTitle className="font-sans text-xl font-medium">{t.title}</EmptyTitle>
         <EmptyDescription>{t.description}</EmptyDescription>
       </EmptyHeader>
     </Empty>

@@ -127,10 +127,10 @@ The dashboard shows the owner, at a glance, what needs attention.
 | ID | Requirement |
 |---|---|
 | DASH-1 | Four stat cards with **all-time** counts. Archived inquiries are excluded from every count. **Total inquiries** counts every inquiry. **New** counts unanswered inquiries received less than 48 hours ago. **Awaiting response** counts unanswered inquiries older than 48 hours. **Answered** counts inquiries that have at least one successfully sent reply, or that were manually marked as answered. |
-| DASH-2 | An **activity chart**: inquiries received per day over the **last 30 days**. |
+| DASH-2 | An **activity chart**: inquiries received per day for the **current week, Monday to Sunday** (in the business's timezone; days that have not happened yet show 0). Bars are labelled with the weekday (Mon … Sun). |
 | DASH-3 | **Recent inquiries**: the 5 most recent inquiries, each linking to its detail page. |
 | DASH-4 | **Needs attention**: unanswered inquiries, oldest first, with a link to the full list filtered to unanswered ones. |
-| DASH-5 | **Recent activity feed**: the last ~10 events for the business (inquiry received, reply sent, reply failed, marked as answered, archived), each linking to its inquiry. |
+| DASH-5 | **Recent activity feed**: the last 6 events for the business (inquiry received, reply sent, reply failed, marked as answered, archived), each linking to its inquiry. |
 | DASH-6 | Clicking a stat card opens the inquiry list filtered to that status. |
 | DASH-7 | When the business has no inquiries yet, the dashboard shows a helpful empty state that explains inquiries appear once the website form is connected. It links to the Integration guide once that guide exists (the Integration tab is built after the dashboard). |
 | DASH-8 | Dashboard data is loaded when the page is opened or refreshed. It does not update live while the page stays open. |
@@ -353,7 +353,7 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 - Business accounts with full data isolation
 - Multiple connected websites per business, with public intake, spam controls and an integration guide
 - Customers grouped by email per business
-- Dashboard: stat cards, 30-day chart, recent inquiries, needs attention, activity feed
+- Dashboard: stat cards, weekly activity chart, recent inquiries, needs attention, activity feed
 - Inquiry list: status filter, search, sort, pagination, unread highlighting
 - Inquiry detail: customer info, original inquiry, history, actions
 - Email replies (one per inquiry) with business sender identity, signature, optional BCC, quoted original, Sent/Failed status and Retry

@@ -21,7 +21,7 @@ export async function RecentInquiries() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+        <CardTitle role="heading" aria-level={2} className="font-sans">
           {t.title}
         </CardTitle>
         <CardDescription>{t.description}</CardDescription>

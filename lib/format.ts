@@ -48,6 +48,11 @@ export function formatDay(day: string): string {
   return formatter({ day: "numeric", month: "short" }, "UTC").format(new Date(`${day}T00:00:00Z`));
 }
 
+/** "Mon" for a calendar day written as "YYYY-MM-DD" (no timezone conversion, like formatDay). */
+export function formatWeekday(day: string): string {
+  return formatter({ weekday: "short" }, "UTC").format(new Date(`${day}T00:00:00Z`));
+}
+
 /**
  * "7 Nov, 14:32" in the given timezone, with the year ("7 Nov 2025, 14:32") only when it is not
  * the current year there. `now` is passed in so callers control time.

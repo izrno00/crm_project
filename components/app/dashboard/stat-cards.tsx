@@ -28,7 +28,7 @@ export async function StatCards() {
           <Card className="h-full transition-colors group-hover:bg-muted/60">
             <CardHeader>
               <CardDescription>{card.label}</CardDescription>
-              <CardTitle className="font-heading text-4xl font-medium tabular-nums">
+              <CardTitle className="font-sans text-4xl font-medium tabular-nums">
                 {card.value.toLocaleString("en-GB")}
               </CardTitle>
             </CardHeader>

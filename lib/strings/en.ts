@@ -200,10 +200,10 @@ export const en = {
     },
     chart: {
       title: "Activity",
-      description: "Inquiries received per day over the last 30 days",
+      description: "Inquiries received per day this week, Monday to Sunday",
       series: "Inquiries",
       summary: (total: number) =>
-        total === 1 ? "1 inquiry in the last 30 days" : `${total} inquiries in the last 30 days`,
+        total === 1 ? "1 inquiry this week" : `${total} inquiries this week`,
     },
     recent: {
       title: "Recent inquiries",

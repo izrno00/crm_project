@@ -4,6 +4,7 @@ import {
   formatAgo,
   formatDateTime,
   formatDay,
+  formatWeekday,
   formatReceived,
   initialsOf,
 } from "@/lib/format";
@@ -46,6 +47,13 @@ describe("formatDay", () => {
   it("formats a calendar day without shifting it", () => {
     expect(formatDay("2026-10-09")).toBe("9 Oct");
     expect(formatDay("2026-01-01")).toBe("1 Jan");
+  });
+});
+
+describe("formatWeekday", () => {
+  it("gives the short weekday of a calendar day without shifting it", () => {
+    expect(formatWeekday("2026-11-16")).toBe("Mon");
+    expect(formatWeekday("2026-11-22")).toBe("Sun");
   });
 });
 
