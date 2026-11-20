@@ -141,6 +141,9 @@ const OUTLOOK_DIVIDER = /^\s*_{20,}\s*$/;
 const OUTLOOK_FROM = /^\s*\*?From:\*?\s+\S/i;
 const OUTLOOK_SENT = /^\s*\*?(Sent|Date):\*?\s+\S/i;
 const QUOTED = /^\s*>/;
+// A non-English attribution above a ">" block: ends with ":" and holds "<address>" (maybe wrapped).
+const ATTRIBUTION_END = /:\s*$/;
+const ATTRIBUTION_ADDRESS = /<\s*[^<>\s]+@[^<>\s]+\s*>/;
 
 // Our own quote header, so a reply to a Flowdesk email is always recognised (en.emails.reply).
 const OWN_QUOTE_HEADER = (() => {
@@ -185,6 +188,19 @@ export function stripQuotedReply(text: string): string {
   if (end > 0 && QUOTED.test(lines[end - 1])) {
     let start = end;
     while (start > 0 && (QUOTED.test(lines[start - 1]) || !lines[start - 1].trim())) start--;
+    // The attribution just above the block, in any language ("pet, 20. stu 2026. u 17:31 Acme
+    // <a@b.c> napisao je:", "Am … schrieb Acme <a@b.c>:"): one line, or a wrapped pair, that ends
+    // with ":" and names an address in angle brackets.
+    if (start > 0 && ATTRIBUTION_END.test(lines[start - 1])) {
+      if (ATTRIBUTION_ADDRESS.test(lines[start - 1])) start -= 1;
+      else if (
+        start > 1 &&
+        lines[start - 2].trim() &&
+        ATTRIBUTION_ADDRESS.test(`${lines[start - 2]} ${lines[start - 1]}`)
+      ) {
+        start -= 2;
+      }
+    }
     cut = Math.min(cut, start);
   }
 

@@ -4,7 +4,7 @@
 |---|---|
 | Audience | Developers working on Flowdesk |
 | Related | [PRD.md](PRD.md) (what and why), [DB.md](DB.md) (database schema, RLS, functions) |
-| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20; Phase 11's real end-to-end test through a tunnel is still to do |
+| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5) |
 | Last updated | 2026-11-20 |
 
 > **Before writing code:** this project uses **Next.js 16**, which differs from older versions. Read the relevant guide in `node_modules/next/dist/docs/` first (see `AGENTS.md`). The guides most relevant here:
@@ -566,7 +566,9 @@ A `sending` row older than 2 minutes means the process died mid-send. It is show
 - Resend the **stored** `subject`, `body_html`, `body_text`, recipient, `Message-ID`, `in_reply_to` and `references_header` (unchanged), with the current sender and idempotency key `${messageId}:${n + 1}`.
 - Then update the status as in step 7 (`sent` also clears `error_message`). The retried reply keeps its place in the thread (ordered by `created_at`) and its original quote. If the customer replied in between, it does not answer that newer reply.
 
-**Open item, checked in the Phase 11 end-to-end test:** does Resend keep our custom `Message-ID`? Compare the `In-Reply-To` of a real Gmail answer with our stored `rfc_message_id`, and record the result here. If Resend replaces it, header matching (§10.3 step 3) falls back to nothing, but matching by reply address still works for every reply sent from Flowdesk.
+**Resend replaces our custom `Message-ID` (checked in the Phase 11 end-to-end test, 2026-11-20).** A real Gmail answer to a reply stored as `<{messageId}@resend.dev>` carried `In-Reply-To` / `References` of `<…@email.amazonses.com>`: the id Resend's delivery (Amazon SES) put on the email, which our send API response doesn't return. What this means:
+- Inbound matching works by **reply address** (§10.3 step 3.1); that is how the test reply was matched. Header matching (step 3.2) can't find an outbound message for real replies. It stays as a harmless fallback, for example for a simulated reply.
+- The `In-Reply-To` / `References` a follow-up sends name our own ids for earlier **outbound** messages, which the customer's mail client never saw. Ids of **imported customer replies** are real. Gmail still threads the conversation by its `Re:` subject. Retest this if the provider or the sending domain changes.
 
 ### 9.3 Owner notifications (`lib/email/notify.ts`)
 All three run inside `after()`, use the admin client, never throw, and log errors with ids only (`console.error`, visible in Vercel logs). They reuse `platformFrom()` and `shorten()` (300 characters). Notifications are not stored in `messages`.
@@ -585,7 +587,7 @@ Customer answers to any reply are imported into the inquiry's conversation (PRD 
 
 ### 10.1 Setup
 - **Receiving address.** For now, Resend's managed receiving domain (`<id>.resend.app`), set in `INBOUND_EMAIL_DOMAIN`. Before launch, verify `inbound.<domain>` for Resend Receiving and change the variable (PRD §12). Every reply carries `reply+{reply_token}@{INBOUND_EMAIL_DOMAIN}` as its Reply-To (§8.1).
-- **Webhook.** A Resend webhook for `email.received` that points at `{APP_URL}/api/webhooks/resend/inbound`. Create it with `resend.webhooks.create({ endpoint, events: ['email.received'] })` (full-access key) or in the Resend dashboard, and put its `signing_secret` in `RESEND_WEBHOOK_SECRET`. Resend cannot reach localhost, so in development the secret is generated locally for the simulate script (§10.5), and a real webhook exists only during a tunnel test. Creating or changing the webhook needs the owner's OK.
+- **Webhook.** A Resend webhook for `email.received` that points at `{APP_URL}/api/webhooks/resend/inbound`. Create it with `resend.webhooks.create({ endpoint, events: ['email.received'] })` (full-access key) or in the Resend dashboard, and put its `signing_secret` in `RESEND_WEBHOOK_SECRET`. Resend cannot reach localhost, so the dev webhook points at a quick-tunnel URL and only gets through while a tunnel test runs (§10.5). The simulate script signs with the same secret. Creating or changing the webhook needs the owner's OK.
 - **Keys.** `RESEND_API_KEY` stays send-only. Reading a received email needs `RESEND_FULL_ACCESS_KEY`, which only `getResendFullAccess()` in `utils/resend/client.ts` uses (server-only, created lazily, never logged), and only the inbound pipeline calls it.
 - **The webhook carries metadata only.** `email.received` has `email_id`, `from`, `to`, `cc`, `bcc`, `received_for`, `message_id`, `subject` and attachment metadata. The text, HTML and headers come from `resend.emails.receiving.get(email_id)`, which returns `text`, `html`, `headers`, `message_id`, `created_at` and `attachments[]`.
 
@@ -641,13 +643,15 @@ Unexpected errors mark the row `failed` with a reason code and rethrow, so the r
 - **`threadIdsFromHeaders(headers)`** → every `<…>` id in `In-Reply-To` and `References` (header keys compared in lower case).
 - **`isAutomatedEmail(headers, from)`** is true when any of these hold: `Auto-Submitted` is present and not `no`; `X-Autoreply` or `X-Autorespond` is present; `Precedence` is `bulk`, `junk`, `list` or `auto_reply`; the content type is `multipart/report`; the sender's local part is `mailer-daemon` or `postmaster`. No subject heuristics.
 - **`toPlainText({ text, html })`** uses `text`, or converts `html` with `html-to-text` (§2.2). Customer HTML is never stored or rendered.
-- **`stripQuotedReply(text)`** cuts at the first of: a line (or a pair of lines) matching `On … wrote:`, including our own `en.emails.reply.quoteHeader` form; `-----Original Message-----`; an Outlook `From:` + `Sent:` header block or a `________________________________` divider; a trailing block of `>`-quoted lines. When nothing is left, it returns the full text. Fixtures cover Gmail, Outlook, Apple Mail, no quote, and quote only.
+- **`stripQuotedReply(text)`** cuts at the first of: a line (or a pair of lines) matching `On … wrote:`, including our own `en.emails.reply.quoteHeader` form; `-----Original Message-----`; an Outlook `From:` + `Sent:` header block or a `________________________________` divider; a trailing block of `>`-quoted lines, together with the attribution just above it in **any language**: one line, or a wrapped pair, that ends with `:` and names an `<address>` (for example Croatian Gmail's "pet, 20. stu 2026. u 17:31 Acme <a@b.c> napisao je:", found in the end-to-end test). When nothing is left, it returns the full text. Fixtures cover Gmail (English and other languages), Outlook, Apple Mail, no quote, and quote only.
 
 ### 10.5 Testing in development
 - **`scripts/simulate-inbound.ts`** (`npm run simulate:inbound`), self-contained like the other scripts (plain Node cannot resolve `@/` or `server-only`):
   - **Arguments:** `--inquiry <id> --text "…"`, plus optional `--from <addr>`, `--name`, `--quoted` (appends a Gmail-style quote), `--auto-reply`, `--attachments a.jpg,b.pdf`, `--no-token` (exercises header matching and the unmatched path), and two test flags: `--twice` (delivers the same event twice) and `--bad-signature` (expects `400`). It refuses to run against anything but the dev project and a local server.
   - **Steps:** read the inquiry's `reply_token` with the Supabase secret key; build an `email.received` payload with `email_id: "sim_<uuid>"` and `data.simulated`; sign it svix-style (`v1,` + base64 HMAC-SHA256 over `${id}.${timestamp}.${body}`, keyed with the base64-decoded part of `RESEND_WEBHOOK_SECRET` after `whsec_`); POST it to `http://localhost:3000/api/webhooks/resend/inbound`.
 - **One real end-to-end test**, with the owner's OK for each outward step: install `cloudflared` (`winget install Cloudflare.cloudflared`), run `cloudflared tunnel --url http://localhost:3000`, create or update the Resend webhook to the tunnel URL (a quick tunnel gets a new URL each run) and set its `signing_secret`, then answer a Flowdesk reply from Gmail and watch it appear in the thread. Check the `Message-ID` open item in §9.2 at the same time.
+  - **Done 2026-11-20.** A Gmail answer came through the tunnel and was imported, matched by reply address. It stripped the quote (after the multi-language attribution fix in §10.4), reopened the inquiry as New and unread, logged `customer_replied`, and sent the "customer replied" notification. The `Message-ID` result is in §9.2.
+  - **The dev webhook now exists in Resend** (`email.received`). Its `signing_secret` is `RESEND_WEBHOOK_SECRET` in `.env.local`, and the simulate script signs with the same secret. A quick tunnel gets a new URL every run, so for the next real test, start the tunnel and point the webhook at the new URL: `PATCH /webhooks/{id}` with the full-access key, or edit it in the Resend dashboard. The secret stays the same. Between tests, Resend's deliveries to the dead URL fail and are retried for a while, which is harmless. Disable the webhook in the dashboard if they are noisy.
 
 ### 10.6 Deliberately not built (agreed 2026-11-20)
 - **No catch-up sync.** An email that Resend could not deliver to the webhook after its own retries is not re-fetched (no `emails.receiving.list()` job).
@@ -911,7 +915,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
   - The same payload twice imports once. A bad signature → `400`.
   - Status rules: "Mark as answered" works after a customer reply and "Mark as unanswered" undoes it; a follow-up makes it Answered again; a reply older than the latest answer doesn't reopen it; an old failed reply retried after a customer reply is Sent but leaves the inquiry unanswered.
   - Settings: both notification switches save; turning "customer replies" off stops that email.
-  - Real end-to-end through the tunnel (§10.5), and the `Message-ID` check (§9.2).
+  - Real end-to-end through the tunnel (§10.5), and the `Message-ID` check (§9.2). Done 2026-11-20. Repeat it after a provider or domain change.
   - "Delete customer" removes the inbound messages and the linked `inbound_emails` rows.
 - **Isolation:** signed in as owner B, opening owner A's inquiry URL → not found. A direct supabase-js query with B's session returns no A rows.
 - **Suspension:** the owner is redirected to `/suspended`; intake → `403`; reactivating restores access.

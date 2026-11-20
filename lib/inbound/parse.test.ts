@@ -173,6 +173,36 @@ describe("stripQuotedReply", () => {
     expect(stripQuotedReply(`New question.\n\n${header}\n> Old text`)).toBe("New question.");
   });
 
+  it("cuts a non-English Gmail quote header wrapped over two lines", () => {
+    const text = [
+      "test reply",
+      "",
+      "pet, 20. stu 2026. u 17:31 Test Business A <onboarding@resend.dev> napisao",
+      "je:",
+      "",
+      "> Hi! This is a real Flowdesk reply.",
+      ">",
+      "> On Fri, 20 Nov 2026, E2E Tester wrote:",
+      "> > Hi",
+    ].join("\n");
+    expect(stripQuotedReply(text)).toBe("test reply");
+  });
+
+  it("cuts a non-English quote header on one line", () => {
+    const text = [
+      "Danke!",
+      "",
+      "Am Fr., 20. Nov. 2026 um 17:31 Uhr schrieb Acme <a@b.c>:",
+      "> Hallo",
+    ].join("\n");
+    expect(stripQuotedReply(text)).toBe("Danke!");
+  });
+
+  it("keeps a line ending with a colon that names no address", () => {
+    const text = ["Here is what you asked:", "", "> Do you work weekends?"].join("\n");
+    expect(stripQuotedReply(text)).toBe("Here is what you asked:");
+  });
+
   it("keeps inline answers between quoted lines", () => {
     const text = ["> Does Tuesday work?", "Yes", "> Morning or afternoon?", "Morning"].join("\n");
     expect(stripQuotedReply(text)).toBe(text);

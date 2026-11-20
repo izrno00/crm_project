@@ -114,7 +114,10 @@ begin
   rep := rep || ' count_after_sent_followup=' || (select message_count from public.inquiries where id = v_inq1) || E'\n';
 
   -- Customer replies (migration 12): reopen, unread, auto-restore, status clock, events
-  update public.inquiries set read_at = now() - interval '1 hour', archived_at = now() - interval '30 minutes' where id = v_inq1;
+  -- The whole test is one transaction, so every now() is the same instant. Move the answer an hour
+  -- back: a reply received at exactly the answer's time would (correctly) not reopen it.
+  update public.inquiries set read_at = now() - interval '1 hour', archived_at = now() - interval '30 minutes',
+                              answered_at = now() - interval '1 hour' where id = v_inq1;
   insert into public.messages (business_id, inquiry_id, customer_id, direction, status, from_email, to_email,
                                subject, content, body_text, rfc_message_id, received_at)
   select v_biz_a, i.id, i.customer_id, 'inbound', 'received', 'jane@example.test', 'reply+x@in.test',
