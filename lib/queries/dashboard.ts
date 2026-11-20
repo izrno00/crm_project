@@ -54,28 +54,41 @@ export type InquirySummary = {
   customerName: string;
   subject: string;
   createdAt: string;
+  /** The latest sent reply or customer reply, else `createdAt` (PRD LIST-1). */
+  lastActivityAt: string;
+  /** Sent replies and customer replies, not counting the original inquiry. */
+  messageCount: number;
+  /** The customer's latest message: when the inquiry started waiting for an answer (DASH-4). */
+  waitingSince: string;
   status: InquiryStatus;
   isUnread: boolean;
 };
 
-const SUMMARY_COLUMNS ="id, customer_name, subject, created_at, status, is_unread";
+const SUMMARY_COLUMNS =
+  "id, customer_name, subject, created_at, last_activity_at, last_customer_message_at, message_count, status, is_unread";
 
 type SummaryRow = {
   id: string | null;
   customer_name: string | null;
   subject: string | null;
   created_at: string | null;
+  last_activity_at: string | null;
+  last_customer_message_at: string | null;
+  message_count: number | null;
   status: string | null;
   is_unread: boolean | null;
 };
 
-const toSummary =(row: SummaryRow): InquirySummary | null =>
+export const toSummary = (row: SummaryRow): InquirySummary | null =>
   row.id && row.created_at
     ? {
         id: row.id,
         customerName: row.customer_name ?? "",
         subject: row.subject ?? "",
         createdAt: row.created_at,
+        lastActivityAt: row.last_activity_at ?? row.created_at,
+        messageCount: row.message_count ?? 0,
+        waitingSince: row.last_customer_message_at ?? row.created_at,
         status: toStatus(row.status),
         isUnread: row.is_unread ?? false,
       }
@@ -98,8 +111,9 @@ export async function getRecentInquiries(): Promise<InquirySummary[]> {
   return present((data ?? []).map(toSummary));
 }
 
-// The 3 oldest unanswered, non-archived inquiries (DASH-4). Includes New and Awaiting response.
-// Three rows is what fits the card without scrolling.
+// The 3 unanswered, non-archived inquiries that have waited longest (DASH-4). Includes New and
+// Awaiting response, and conversations a customer reply reopened. Ordered by the customer's latest
+// message, oldest first (the inquiries_waiting_idx index). Three rows fit the card without scrolling.
 export async function getNeedsAttention(): Promise<InquirySummary[]> {
   const { supabase, business } = await requireBusiness();
   const { data, error } = await supabase
@@ -108,7 +122,8 @@ export async function getNeedsAttention(): Promise<InquirySummary[]> {
     .eq("business_id", business.id)
     .is("answered_at", null)
     .is("archived_at", null)
-    .order("created_at", { ascending: true })
+    .order("last_customer_message_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(3);
   if (error) throw error;
   return present((data ?? []).map(toSummary));
@@ -121,7 +136,8 @@ export type EventType =
   | "marked_answered"
   | "marked_unanswered"
   | "archived"
-  | "restored";
+  | "restored"
+  | "customer_replied";
 
 export type ActivityEvent = {
   id: string;

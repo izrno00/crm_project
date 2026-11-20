@@ -35,9 +35,10 @@ async function EmailSettingsContent() {
         <EmailSettingsForm
           defaults={{
             senderName: business.sender_name,
-            replyToEmail: business.reply_to_email ?? "",
             signature: business.signature ?? "",
             bccReplies: business.bcc_replies,
+            notifyNewInquiry: business.notify_new_inquiry,
+            notifyCustomerReply: business.notify_customer_reply,
           }}
           senderAddress={sender.fromEmail}
           businessEmail={business.email}

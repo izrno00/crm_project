@@ -118,7 +118,7 @@ describe("changePasswordSchema", () => {
 });
 
 describe("inquiryListParamsSchema", () => {
-  const defaults = { status: "all", q: "", sort: "desc", page: 1 };
+  const defaults = { status: "all", q: "", sort: "activity", page: 1 };
 
   it("uses the defaults for an empty query", () => {
     expect(inquiryListParamsSchema.parse({})).toEqual(defaults);
@@ -128,6 +128,12 @@ describe("inquiryListParamsSchema", () => {
     expect(
       inquiryListParamsSchema.parse({ status: "awaiting", q: "jane", sort: "asc", page: "3" }),
     ).toEqual({ status: "awaiting", q: "jane", sort: "asc", page: 3 });
+  });
+
+  it("accepts every sort order, including the old received-date ones", () => {
+    for (const sort of ["activity", "activity_asc", "desc", "asc"]) {
+      expect(inquiryListParamsSchema.parse({ sort }).sort).toBe(sort);
+    }
   });
 
   it("accepts every status filter", () => {
@@ -191,15 +197,34 @@ describe("replySchema", () => {
 });
 
 describe("emailSettingsSchema", () => {
-  const valid = { senderName: "Acme Plumbing", replyToEmail: "", signature: "", bccReplies: false };
+  const valid = {
+    senderName: "Acme Plumbing",
+    signature: "",
+    bccReplies: false,
+    notifyNewInquiry: true,
+    notifyCustomerReply: false,
+  };
 
-  it("saves empty reply-to and signature as null (use the defaults)", () => {
+  it("saves an empty signature as null (use the default) and keeps the toggles", () => {
     expect(emailSettingsSchema.parse(valid)).toEqual({
       senderName: "Acme Plumbing",
-      replyToEmail: null,
       signature: null,
       bccReplies: false,
+      notifyNewInquiry: true,
+      notifyCustomerReply: false,
     });
+  });
+
+  it("no longer accepts a reply-to address", () => {
+    expect(emailSettingsSchema.parse({ ...valid, replyToEmail: "help@acme.example" })).not.toHaveProperty(
+      "replyToEmail",
+    );
+  });
+
+  it("requires both notification toggles", () => {
+    const missing: Record<string, unknown> = { ...valid };
+    delete missing.notifyCustomerReply;
+    expect(emailSettingsSchema.safeParse(missing).success).toBe(false);
   });
 
   it("keeps the sender name on one line", () => {
@@ -211,15 +236,6 @@ describe("emailSettingsSchema", () => {
   it("requires a sender name of at most 200 characters", () => {
     expect(emailSettingsSchema.safeParse({ ...valid, senderName: " " }).success).toBe(false);
     expect(emailSettingsSchema.safeParse({ ...valid, senderName: "x".repeat(201) }).success).toBe(false);
-  });
-
-  it("checks the reply-to address", () => {
-    expect(emailSettingsSchema.parse({ ...valid, replyToEmail: " Help@Acme.Example " }).replyToEmail).toBe(
-      "help@acme.example",
-    );
-    const bad = emailSettingsSchema.safeParse({ ...valid, replyToEmail: "not-an-email" });
-    expect(bad.success).toBe(false);
-    expect(bad.error?.issues[0]?.message).toBe(v.replyToInvalid);
   });
 
   it("allows a signature of up to 1,000 characters", () => {

@@ -31,7 +31,7 @@ const pick = (get: (key: string) => unknown): IntakeFields => {
 
 // Reads the body stream, stopping as soon as it passes the limit. This covers requests
 // that have no Content-Length header. Returns null when the body is too large.
-async function readCapped(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+export async function readCapped(request: Request, maxBytes: number): Promise<Uint8Array | null> {
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array(0);
 

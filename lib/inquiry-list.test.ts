@@ -1,15 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { escapeLikePattern, inquiriesHref, pageRange, pageWindow } from "@/lib/inquiry-list";
+import {
+  escapeLikePattern,
+  inquiriesHref,
+  pageRange,
+  pageWindow,
+  sortAscending,
+  sortColumn,
+} from "@/lib/inquiry-list";
+
+describe("sort orders", () => {
+  it("map to a column and a direction", () => {
+    expect([sortColumn("activity"), sortAscending("activity")]).toEqual(["last_activity_at", false]);
+    expect([sortColumn("activity_asc"), sortAscending("activity_asc")]).toEqual(["last_activity_at", true]);
+    expect([sortColumn("desc"), sortAscending("desc")]).toEqual(["created_at", false]);
+    expect([sortColumn("asc"), sortAscending("asc")]).toEqual(["created_at", true]);
+  });
+});
 
 describe("inquiriesHref", () => {
   it("returns the bare path for the default view", () => {
     expect(inquiriesHref()).toBe("/inquiries");
-    expect(inquiriesHref({ status: "all", q: "", sort: "desc", page: 1 })).toBe("/inquiries");
+    expect(inquiriesHref({ status: "all", q: "", sort: "activity", page: 1 })).toBe("/inquiries");
   });
 
   it("keeps only the values that differ from the defaults", () => {
     expect(inquiriesHref({ status: "unanswered", sort: "asc" })).toBe("/inquiries?status=unanswered&sort=asc");
+    expect(inquiriesHref({ status: "unanswered", sort: "activity_asc" })).toBe(
+      "/inquiries?status=unanswered&sort=activity_asc",
+    );
     expect(inquiriesHref({ page: 3 })).toBe("/inquiries?page=3");
+  });
+
+  it("writes the old default (newest received) into the URL now that it is not the default", () => {
+    expect(inquiriesHref({ sort: "desc" })).toBe("/inquiries?sort=desc");
   });
 
   it("trims and encodes the search text", () => {

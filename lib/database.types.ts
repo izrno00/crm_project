@@ -23,6 +23,7 @@ export type Database = {
           id: string
           logo_path: string | null
           name: string
+          notify_customer_reply: boolean
           notify_new_inquiry: boolean
           reply_to_email: string | null
           sender_email: string
@@ -42,6 +43,7 @@ export type Database = {
           id?: string
           logo_path?: string | null
           name: string
+          notify_customer_reply?: boolean
           notify_new_inquiry?: boolean
           reply_to_email?: string | null
           sender_email: string
@@ -61,6 +63,7 @@ export type Database = {
           id?: string
           logo_path?: string | null
           name?: string
+          notify_customer_reply?: boolean
           notify_new_inquiry?: boolean
           reply_to_email?: string | null
           sender_email?: string
@@ -109,6 +112,92 @@ export type Database = {
           },
         ]
       }
+      inbound_emails: {
+        Row: {
+          business_id: string | null
+          content: Json | null
+          created_at: string
+          from_email: string | null
+          id: string
+          inquiry_id: string | null
+          message_id: string | null
+          outcome: string
+          payload: Json
+          processed_at: string | null
+          provider: string
+          provider_email_id: string
+          reason: string | null
+          received_at: string | null
+          subject: string | null
+          updated_at: string
+        }
+        Insert: {
+          business_id?: string | null
+          content?: Json | null
+          created_at?: string
+          from_email?: string | null
+          id?: string
+          inquiry_id?: string | null
+          message_id?: string | null
+          outcome?: string
+          payload: Json
+          processed_at?: string | null
+          provider?: string
+          provider_email_id: string
+          reason?: string | null
+          received_at?: string | null
+          subject?: string | null
+          updated_at?: string
+        }
+        Update: {
+          business_id?: string | null
+          content?: Json | null
+          created_at?: string
+          from_email?: string | null
+          id?: string
+          inquiry_id?: string | null
+          message_id?: string | null
+          outcome?: string
+          payload?: Json
+          processed_at?: string | null
+          provider?: string
+          provider_email_id?: string
+          reason?: string | null
+          received_at?: string | null
+          subject?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inbound_emails_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inbound_emails_inquiry_fk"
+            columns: ["inquiry_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "inquiries"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "inbound_emails_inquiry_fk"
+            columns: ["inquiry_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "inquiries_view"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "inbound_emails_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inquiries: {
         Row: {
           answered_at: string | null
@@ -121,11 +210,15 @@ export type Database = {
           customer_name: string
           id: string
           ip_hash: string | null
+          last_activity_at: string
+          last_customer_message_at: string
           message: string
+          message_count: number
           origin: string | null
           read_at: string | null
           reply_token: string
           search_text: string
+          seen_until: string | null
           source_id: string | null
           subject: string
           updated_at: string
@@ -142,11 +235,15 @@ export type Database = {
           customer_name: string
           id?: string
           ip_hash?: string | null
+          last_activity_at?: string
+          last_customer_message_at?: string
           message: string
+          message_count?: number
           origin?: string | null
           read_at?: string | null
           reply_token?: string
           search_text?: string
+          seen_until?: string | null
           source_id?: string | null
           subject: string
           updated_at?: string
@@ -163,11 +260,15 @@ export type Database = {
           customer_name?: string
           id?: string
           ip_hash?: string | null
+          last_activity_at?: string
+          last_customer_message_at?: string
           message?: string
+          message_count?: number
           origin?: string | null
           read_at?: string | null
           reply_token?: string
           search_text?: string
+          seen_until?: string | null
           source_id?: string | null
           subject?: string
           updated_at?: string
@@ -331,6 +432,7 @@ export type Database = {
       }
       messages: {
         Row: {
+          attachment_names: string[]
           attempt_count: number
           bcc_email: string | null
           body_html: string | null
@@ -346,6 +448,7 @@ export type Database = {
           id: string
           in_reply_to: string | null
           inquiry_id: string
+          is_truncated: boolean
           last_attempt_at: string | null
           provider: string
           provider_message_id: string | null
@@ -361,6 +464,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          attachment_names?: string[]
           attempt_count?: number
           bcc_email?: string | null
           body_html?: string | null
@@ -376,6 +480,7 @@ export type Database = {
           id?: string
           in_reply_to?: string | null
           inquiry_id: string
+          is_truncated?: boolean
           last_attempt_at?: string | null
           provider?: string
           provider_message_id?: string | null
@@ -391,6 +496,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          attachment_names?: string[]
           attempt_count?: number
           bcc_email?: string | null
           body_html?: string | null
@@ -406,6 +512,7 @@ export type Database = {
           id?: string
           in_reply_to?: string | null
           inquiry_id?: string
+          is_truncated?: boolean
           last_attempt_at?: string | null
           provider?: string
           provider_message_id?: string | null
@@ -521,11 +628,15 @@ export type Database = {
           ip_hash: string | null
           is_archived: boolean | null
           is_unread: boolean | null
+          last_activity_at: string | null
+          last_customer_message_at: string | null
           message: string | null
+          message_count: number | null
           origin: string | null
           read_at: string | null
           reply_token: string | null
           search_text: string | null
+          seen_until: string | null
           source_id: string | null
           status: string | null
           subject: string | null
@@ -545,11 +656,15 @@ export type Database = {
           ip_hash?: string | null
           is_archived?: never
           is_unread?: never
+          last_activity_at?: string | null
+          last_customer_message_at?: string | null
           message?: string | null
+          message_count?: number | null
           origin?: string | null
           read_at?: string | null
           reply_token?: string | null
           search_text?: string | null
+          seen_until?: string | null
           source_id?: string | null
           status?: never
           subject?: string | null
@@ -569,11 +684,15 @@ export type Database = {
           ip_hash?: string | null
           is_archived?: never
           is_unread?: never
+          last_activity_at?: string | null
+          last_customer_message_at?: string | null
           message?: string | null
+          message_count?: number | null
           origin?: string | null
           read_at?: string | null
           reply_token?: string | null
           search_text?: string | null
+          seen_until?: string | null
           source_id?: string | null
           status?: never
           subject?: string | null
@@ -678,6 +797,7 @@ export type Database = {
         | "marked_unanswered"
         | "archived"
         | "restored"
+        | "customer_replied"
       membership_role: "owner" | "member"
       message_direction: "outbound" | "inbound"
       message_status: "sending" | "sent" | "failed" | "received"
@@ -817,6 +937,7 @@ export const Constants = {
         "marked_unanswered",
         "archived",
         "restored",
+        "customer_replied",
       ],
       membership_role: ["owner", "member"],
       message_direction: ["outbound", "inbound"],

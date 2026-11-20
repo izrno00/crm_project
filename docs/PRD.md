@@ -5,7 +5,7 @@
 | Product | Flowdesk, a multi-business inquiry CRM |
 | Document owner | Platform administrator (Ivan Zrno) |
 | Status | Agreed for MVP development |
-| Last updated | 2026-11-06 |
+| Last updated | 2026-11-20 (ongoing conversations: follow-up replies and customer replies imported) |
 | Related documents | [Tech.md](Tech.md) (architecture and implementation), [DB.md](DB.md) (database schema) |
 
 This document describes **what** Flowdesk does and **why**. It does not cover how it is built; see Tech.md and DB.md for that.
@@ -21,7 +21,7 @@ Small businesses usually receive website inquiries as plain emails. Those emails
 Flowdesk is one central CRM application that many independent businesses use at the same time. Each business connects its own website contact form(s) to Flowdesk. When a visitor submits the form, the inquiry appears in that business's Flowdesk dashboard. The business owner can review it, reply to the customer by email directly from Flowdesk, and track which inquiries still need attention.
 
 ### 1.3 Core idea
-> A visitor submits a form on a business's website → the inquiry appears in that business's Flowdesk dashboard → the owner replies from Flowdesk → the customer receives the reply by email → the reply is saved in the inquiry's history.
+> A visitor submits a form on a business's website → the inquiry appears in that business's Flowdesk dashboard → the owner replies from Flowdesk → the customer receives the reply by email → when the customer answers by email, their answer appears in the same conversation in Flowdesk → the owner replies again, as often as needed.
 
 ### 1.4 Product principles
 - **Focused.** Flowdesk is about inquiry management, not a general-purpose CRM.
@@ -37,19 +37,20 @@ Flowdesk is one central CRM application that many independent businesses use at 
 ### 2.1 Goals
 1. Businesses receive all website inquiries in one dashboard instead of their email inbox.
 2. Owners can see at a glance what needs attention: new and overdue inquiries.
-3. Owners can reply to customers by email without leaving Flowdesk, and keep a history of every reply.
+3. Owners can hold the whole email conversation with a customer without leaving Flowdesk: they send replies and follow-ups from Flowdesk, and the customer's email answers appear in the same conversation.
 4. The platform administrator can onboard a new business in minutes, without technical work per client beyond connecting the website form.
 
 ### 2.2 Success criteria for the MVP
 - A website form submission appears in the correct business's dashboard within seconds.
 - An owner can find any inquiry by name, email or subject, and filter by status.
 - An owner can send a reply. The reply's result (sent or failed) is shown clearly, and a failed reply can be retried.
+- An owner can send follow-ups, and a customer's email answer appears in the inquiry's conversation within seconds, making the inquiry unanswered and unread again.
 - Two businesses on the platform cannot access each other's data under any circumstances.
 - The administrator can create a business, invite its owner and connect a website through the admin area alone.
 
 ### 2.3 Non-goals (MVP)
-- Customers do not log in to Flowdesk.
-- Customer email replies are not imported into Flowdesk yet (planned; see §11).
+- Customers do not log in to Flowdesk. They answer by email.
+- Attachments and formatting in customer replies are not imported: Flowdesk keeps their plain text and lists attachment filenames.
 - No invoicing, payments, sales pipeline, marketing or analytics beyond the dashboard.
 - No public self-registration for businesses (planned; see §11).
 
@@ -61,7 +62,7 @@ Flowdesk is one central CRM application that many independent businesses use at 
 |---|---|---|---|
 | **Platform administrator** | The Flowdesk operator | Yes (admin access) | Create and configure businesses, invite owners, connect websites, configure sender identities, suspend or reactivate businesses |
 | **Business owner** | One person per business (MVP) | Yes | Use the dashboard, manage inquiries, reply to customers, manage business, email and account settings |
-| **Website visitor / customer** | Anyone submitting a business's contact form | No | Submit an inquiry; receive email replies |
+| **Website visitor / customer** | Anyone submitting a business's contact form | No | Submit an inquiry; receive email replies and answer them by email |
 
 Notes:
 - The MVP assumes **one owner per business** and **one business per owner**. The product is designed so that a business can later have several team members, and a person can later belong to several businesses.
@@ -79,9 +80,12 @@ Notes:
 | **Form key** | A public identifier placed in a website's form so Flowdesk knows which business and website an inquiry belongs to. It is not a password; security comes from the allowed-address check and the spam controls. |
 | **Inquiry** | One form submission: name, email, subject, message, date and time, and which website it came from. |
 | **Customer** | A person who has contacted a business, identified by email address. Inquiries from the same email to the same business are grouped under one customer. |
-| **Message / reply** | An email sent by the owner to the customer from within Flowdesk, stored in the inquiry's communication history. |
-| **Communication history (timeline)** | The chronological list of everything that happened on an inquiry: replies sent, failed sends, status changes, archiving. |
-| **Sender identity** | The "From" name and address that customers see on replies, plus the reply-to address. |
+| **Message** | One email in an inquiry's conversation. It is either **outgoing**, a reply or follow-up the owner sent from Flowdesk, or **incoming**, a customer's email answer that Flowdesk imported. |
+| **Reply / follow-up** | An outgoing message. The first one answers the inquiry; later ones are follow-ups. There is no limit. |
+| **Customer reply** | An incoming message: the customer's email answer to one of the owner's replies. |
+| **Conversation (communication history, timeline)** | Everything that happened on an inquiry, oldest first: the original inquiry, the owner's replies, the customer's replies, failed sends, and status changes such as archiving. It is shown as a chat thread. |
+| **Reply address** | A private Flowdesk email address unique to each inquiry. It is the Reply-To of every reply, so when the customer answers, the email comes back into Flowdesk and lands on the right inquiry. |
+| **Sender identity** | The "From" name and address that customers see on replies. |
 
 ---
 
@@ -126,11 +130,11 @@ The dashboard shows the owner, at a glance, what needs attention.
 
 | ID | Requirement |
 |---|---|
-| DASH-1 | Four stat cards with **all-time** counts. Archived inquiries are excluded from every count. **Total inquiries** counts every inquiry. **New** counts unanswered inquiries received less than 48 hours ago. **Awaiting response** counts unanswered inquiries older than 48 hours. **Answered** counts inquiries that have at least one successfully sent reply, or that were manually marked as answered. |
+| DASH-1 | Four stat cards with **all-time** counts. Archived inquiries are excluded from every count. **Total inquiries** counts every inquiry. **New** counts unanswered inquiries whose customer last wrote less than 48 hours ago. **Awaiting response** counts unanswered inquiries whose customer last wrote 48 hours ago or more. **Answered** counts inquiries whose customer's latest message has been answered by a sent reply or a manual mark (§6). A conversation reopened by a customer reply counts as New or Awaiting again. |
 | DASH-2 | An **activity chart**: inquiries received per day for the **current week, Monday to Sunday** (in the business's timezone; days that have not happened yet show 0). Bars are labelled with the weekday (Mon … Sun). |
-| DASH-3 | **Recent inquiries**: the 5 most recent inquiries, each linking to its detail page. |
-| DASH-4 | **Needs attention**: unanswered inquiries, oldest first, with a link to the full list filtered to unanswered ones. |
-| DASH-5 | **Recent activity feed**: the last 6 events for the business (inquiry received, reply sent, reply failed, marked as answered, archived), each linking to its inquiry. |
+| DASH-3 | **Recent inquiries**: the 5 most recently **received** inquiries, each linking to its detail page. A customer reply does not move an older inquiry into this list. |
+| DASH-4 | **Needs attention**: unanswered inquiries, the one waiting longest first. The wait is counted from the customer's latest message, so a reopened conversation shows how long the customer's reply has been waiting. It links to the full list filtered to unanswered ones, sorted by oldest activity. |
+| DASH-5 | **Recent activity feed**: the last 6 events for the business (inquiry received, **customer replied**, reply sent, reply failed, marked as answered or unanswered, archived, restored), each linking to its inquiry. |
 | DASH-6 | Clicking a stat card opens the inquiry list filtered to that status. |
 | DASH-7 | When the business has no inquiries yet, the dashboard shows a helpful empty state that explains inquiries appear once the website form is connected. It links to the Integration guide once that guide exists (the Integration tab is built after the dashboard). |
 | DASH-8 | Dashboard data is loaded when the page is opened or refreshed. It does not update live while the page stays open. |
@@ -139,11 +143,11 @@ The dashboard shows the owner, at a glance, what needs attention.
 
 | ID | Requirement |
 |---|---|
-| LIST-1 | A table of the business's inquiries showing status, customer name, customer email, subject, connected website (when the business has more than one) and received date/time. |
-| LIST-2 | **Unread** inquiries (never opened) are visually highlighted. The number of unread inquiries is shown in the navigation. |
+| LIST-1 | A table of the business's inquiries showing status, customer name, customer email, subject, connected website (when the business has more than one), **last activity** date/time and received date/time. **Last activity** is the time of the latest sent reply or customer reply, or the received time when there is none. Status changes do not count. When a conversation has replies, a conversation icon next to the subject shows the number of messages, the original inquiry included. Failed replies are not counted. |
+| LIST-2 | **Unread** inquiries are visually highlighted. Unread means not opened since it arrived or since the customer last replied. The number of unread inquiries is shown in the navigation. |
 | LIST-3 | **Filter by status:** All (non-archived), Unanswered (New + Awaiting response), New, Awaiting response, Answered, Archived. |
-| LIST-4 | **Search** by customer name, email or subject. |
-| LIST-5 | **Sort** by received date, newest or oldest first (default: newest). |
+| LIST-4 | **Search** by customer name, email or subject. Message text is not searched. |
+| LIST-5 | **Sort**: Latest activity (default), Oldest activity, Newest received, Oldest received. Old links that sort by received date keep working. |
 | LIST-6 | **Pagination** at 20 inquiries per page. |
 | LIST-7 | The current filter, search, sort and page are kept in the page address, so the browser Back button and shared links restore the same view. |
 | LIST-8 | Archived inquiries appear only under the **Archived** filter. |
@@ -155,55 +159,79 @@ The dashboard shows the owner, at a glance, what needs attention.
 | DET-1 | Shows **customer information**: name and email, plus a list of **other inquiries from the same customer** (linking to them). |
 | DET-2 | Shows the **original inquiry**: subject, message, submission date and time (in the business's timezone) and which website it came from. |
 | DET-3 | Shows the **current status** (New / Awaiting response / Answered) and whether it is archived. |
-| DET-4 | Shows the **communication history** as a timeline: replies sent (with Sent or Failed status), failed sends with the reason, manual status changes, archiving and restoring. |
-| DET-5 | Contains a **reply composer** (see §5.6). |
-| DET-6 | Opening an inquiry marks it as **read**. The owner can **mark it as unread** again. |
+| DET-4 | Shows the **conversation** as a chat thread, oldest first. The original inquiry and the customer's replies are on the **left** with the customer's name. The owner's replies are on the **right**, labelled **"You"**, with their status (Sent, Failed with the reason, or Unknown). Status changes (marked answered or unanswered, archived, restored) are thin centred rows between the messages. Each message has a "Show full email" toggle. |
+| DET-4a | **Long threads:** with more than 6 messages (the original inquiry counts as one), the thread shows the original inquiry, a "Show N earlier messages" button, then the last 4 messages. Status changes in the hidden part are hidden too, and N counts messages only. A new message is never hidden. |
+| DET-4b | **"New" marker:** a divider labelled "New" appears before the customer replies that arrived since the owner last opened the inquiry. |
+| DET-4c | **Scrolling on open:** when there is a "New" marker, the page scrolls to it. Otherwise, when the thread is taller than the screen, it scrolls to the latest message. Otherwise it opens at the top. |
+| DET-4d | Single messages cannot be deleted. They are removed only with their inquiry or customer. |
+| DET-5 | Contains a **reply composer** below the thread (see §5.6). It is always there unless the inquiry is archived. |
+| DET-6 | Opening an inquiry marks it as **read**. The owner can **mark it as unread** again. A customer reply makes it unread again (IN-8). |
 | DET-7 | Actions: **Mark as answered** / **Mark as unanswered** (see STAT-3), **Archive** / **Restore**, **Delete inquiry**, **Delete customer**. |
 | DET-8 | **Delete inquiry** permanently removes the inquiry and its history, after a confirmation dialog. |
-| DET-9 | **Delete customer** permanently removes the customer **and all of their inquiries and messages**, after a confirmation dialog that states what will be deleted. This supports privacy erasure requests. |
+| DET-9 | **Delete customer** permanently removes the customer **and all of their inquiries and messages** (the owner's replies and the customer's replies), after a confirmation dialog that states what will be deleted. This supports privacy erasure requests. |
 
 ### 5.6 Replying to customers
 
 | ID | Requirement |
 |---|---|
 | REP-1 | The owner writes a reply in a **plain-text** composer on the inquiry detail page and sends it. |
-| REP-2 | The reply is emailed to the **customer's email address**. |
+| REP-2 | Every reply is emailed to the inquiry's **customer email address**, even when the customer answered from a different address. People the customer copied (Cc) are not included. |
 | REP-3 | **From:** the business's sender identity. By default this is the business's sender name with a Flowdesk-provided address (for example "Acme Plumbing" at an address on Flowdesk's mail domain). The administrator can switch a business to an address on **its own domain** once that domain is verified. |
-| REP-4 | **Reply-to:** the business's reply-to address (by default the business email). When the customer replies, the reply goes to the business's normal inbox. |
+| REP-4 | **Reply-to:** the inquiry's **reply address** (§4). When the customer answers, the email comes back into Flowdesk (see Customer replies below), not to the business's inbox. This applies to every business; owners do not set a reply-to address. |
 | REP-5 | **Subject:** "Re: " followed by the original inquiry subject. |
-| REP-6 | **Body:** the owner's text, then the business's **signature**, then the customer's **original message quoted** below. The email uses a simple, clean layout with the business name and logo. A plain-text version is included. |
-| REP-7 | If the business has enabled **"BCC me on replies"**, a copy of every reply is sent to the business email. |
+| REP-6 | **Body:** the owner's text, then the business's **signature**, then the customer's **latest message quoted** below: their latest reply, or the original inquiry when they have not replied yet. The composer says which one will be quoted. The email uses a simple, clean layout with the business name and logo. A plain-text version is included. |
+| REP-6a | **Threading:** every follow-up refers to the earlier emails of the conversation, so it appears in the same thread in the customer's mail client. |
+| REP-7 | If the business has enabled **"BCC me on replies"**, a copy of every reply and follow-up is sent to the business email. The signature is added to every one. |
 | REP-8 | After sending, the reply appears in the communication history with a clear status. **Sent** means the email provider accepted the email. **Failed** means it was not accepted; a short, plain-language reason is shown (the provider's technical error is kept for support but not shown). "Sent" does not guarantee the email reached the inbox. Delivery tracking is out of scope for the MVP. |
-| REP-9 | A failed reply has a **Retry** button that resends the same text, subject and recipient, using the business's **current** sender name, sender address, reply-to and BCC settings (so fixing a sender setting lets Retry succeed). The history shows the latest result. Failed replies cannot be discarded. Retry is not available on archived inquiries. |
-| REP-10 | The first successfully sent reply makes the inquiry **Answered**. |
-| REP-11 | **One reply per inquiry (MVP).** Once an inquiry has a reply (sent or failed), the composer is no longer shown. If that reply failed, Retry is the only way to send it. An inquiry that was marked as answered manually can still get its one email reply. Follow-up replies are planned (§11.3). |
-| REP-12 | Customer replies are **not** imported into Flowdesk in the MVP; they arrive in the business's normal inbox. The history therefore shows outgoing messages only. |
+| REP-9 | A failed reply has a **Retry** button that resends the same text, subject and recipient, using the business's **current** sender name, sender address and BCC settings and the inquiry's current reply address (so fixing a sender setting lets Retry succeed). The retried email keeps its place in the conversation and its original quote. The history shows the latest result. Failed replies cannot be discarded. Retry is not available on archived inquiries. |
+| REP-10 | A successfully sent reply makes the inquiry **Answered** when it was written after the customer's latest message. A failed reply that was written earlier and is retried after the customer replied is still sent, but it does not answer the newer reply (§6). |
+| REP-11 | **Follow-up replies.** The owner can send any number of replies on an inquiry. The composer stays below the thread after each send. A failed reply keeps its Retry button and does not block new replies. |
+| REP-12 | **Customer replies are imported.** When the customer answers any reply by email, their answer appears in the inquiry's conversation (see Customer replies below). |
 | REP-13 | The composer prevents sending an empty message and prevents double-sending from repeated clicks. |
+
+**Customer replies (incoming email)**
+
+| ID | Requirement |
+|---|---|
+| IN-1 | A customer's email answer to a reply is imported into that inquiry's conversation within seconds. Duplicate deliveries of the same email are imported once. |
+| IN-2 | **Matching:** an email is matched to its inquiry by the reply address it was sent to. If the address is missing (for example the customer typed a new email to an old thread), the email's threading information is matched to Flowdesk's earlier replies. An email that matches no inquiry is not shown anywhere. It is kept privately for 30 days (PRIV-6). |
+| IN-3 | **Different sender:** when the answer comes from an address other than the customer's email, it is still imported, and the message shows "Sent from {address}". |
+| IN-4 | **The business's own address:** when the email comes from the business email (for example the owner answered their BCC copy from their inbox), it is **not** imported, because it never reached the customer. The owner gets an email explaining that their email did not reach the customer and should be sent from Flowdesk (NOT-5). Exception: if that address is also the inquiry's customer email, the email is imported as a customer reply. |
+| IN-5 | **Automatic emails** such as out-of-office replies, bounces and mailing-list messages are recognised from the email's technical headers (not its subject). They are not imported and change nothing. |
+| IN-6 | **Plain text only:** formatted emails are converted to plain text. The customer's formatting is never displayed. The message shows only the customer's new text. The quoted earlier conversation is hidden and can be seen with "Show full email". When nothing is left after hiding the quote, the full text is shown. |
+| IN-7 | **Attachments** are not imported. The message lists their filenames ("2 attachments not imported: photo.jpg, plan.pdf"). A reply with only attachments shows "(No message text)". |
+| IN-8 | **Effects of a customer reply:** the inquiry becomes **unanswered** again (New, then Awaiting response 48 hours after this reply) and **unread**. If it was archived, it is **restored** automatically, and the conversation shows "Restored because the customer replied". The activity feed shows "Customer replied". A customer reply that is older than the inquiry's latest answer does not reopen it. |
+| IN-9 | **Very long replies** are shortened: the shown text after 20,000 characters, and the full email after 200,000. A shortened message says so. |
+| IN-10 | Replies to a **suspended** business are still imported (its data is kept, SUS-3), but no notification is sent. |
+| IN-11 | Emails sent to the reply address of a deleted inquiry match nothing (IN-2). |
 
 ### 5.7 Inquiry statuses and lifecycle
 
 | ID | Requirement |
 |---|---|
-| STAT-1 | Status is **calculated automatically** from the time the inquiry was received and whether it has been answered. No scheduled background job is needed (see §6). |
+| STAT-1 | Status is **calculated automatically** from the time of the customer's latest message (the inquiry itself, or their latest reply) and whether that message has been answered. No scheduled background job is needed (see §6). |
 | STAT-2 | The 48-hour threshold is **fixed** for all businesses and counts calendar hours (weekends included). |
-| STAT-3 | **Mark as answered** sets an unanswered inquiry to Answered without sending an email, for example when it was handled by phone. The timeline records "Marked as answered manually". **Mark as unanswered** undoes this, but is only available when the inquiry was answered manually and has no successfully sent reply. |
+| STAT-3 | **Mark as answered** sets an unanswered inquiry to Answered without sending an email, for example when it was handled by phone. It is also available after a customer reply. The timeline records "Marked as answered manually". **Mark as unanswered** undoes this, but is only available when the inquiry was answered manually and no sent reply answers the customer's latest message. |
+| STAT-6 | A **customer reply reopens** an answered inquiry (IN-8). Sending a reply or marking it answered makes it Answered again. |
 | STAT-4 | **Archive** hides an inquiry from the default list and from all dashboard counts and charts, without deleting it. **Restore** brings it back. This is how spam and irrelevant inquiries are handled. |
-| STAT-5 | **Read/unread** is tracked separately from status. Unread means the owner has not opened the inquiry yet. |
+| STAT-5 | **Read/unread** is tracked separately from status. Unread means the owner has not opened the inquiry yet, or not since the customer's latest reply. |
 
 ### 5.8 Notifications
 
 | ID | Requirement |
 |---|---|
 | NOT-1 | When a new inquiry arrives, Flowdesk emails a **notification to the business email**. The email shows the customer's name, the subject and a short preview, and links to the inquiry in Flowdesk. |
-| NOT-2 | Notifications are **on by default** and can be turned off in Business settings. |
-| NOT-3 | A failed notification never causes the inquiry to be lost or rejected. |
+| NOT-2 | Notifications are **on by default** and can be turned off in the Notifications section of the Email settings tab. |
+| NOT-3 | A failed notification never causes the inquiry or the customer reply to be lost or rejected. |
+| NOT-4 | When a **customer replies**, Flowdesk emails the business email: the customer's name, the inquiry subject, a short preview of the reply, when it arrived, and an "Open in Flowdesk" button. The reply itself is not forwarded. It has its own toggle, "Email me when a customer replies", which is on by default. No email is sent while an earlier reply from the customer on that inquiry is still unopened, or when the business is suspended. |
+| NOT-5 | When an email from the **business's own address** reaches an inquiry's reply address (IN-4), Flowdesk emails the business that it did not reach the customer, with an "Open in Flowdesk" button. This email has no toggle. |
 
 ### 5.9 Settings (business owner)
 
 | Tab | Fields and behaviour |
 |---|---|
-| **Business** | Business name, business email, website, logo (optional image), timezone, and the "Email me about new inquiries" toggle. |
-| **Email** | Sender name, sender address (**read-only**; managed by the administrator), reply-to address, signature (plain text; defaults to owner name and business name), "BCC me on replies" toggle (off by default). |
+| **Business** | Business name, business email, website, logo (optional image), timezone. |
+| **Email** | Sender name, sender address (**read-only**; managed by the administrator), signature (plain text; defaults to owner name and business name), "BCC me on replies" toggle (off by default). A note explains that customers' replies appear in Flowdesk; there is no reply-to field. A **Notifications** section has two toggles, both on by default and both sent to the business email: "Email me about new inquiries" (NOT-2) and "Email me when a customer replies" (NOT-4). |
 | **Integration** | Read-only list of connected websites: name, allowed addresses, form key, active/inactive. Each has copy-paste HTML and JavaScript examples and setup instructions. |
 | **Account** | Owner name, login email (change with confirmation), password change. |
 
@@ -244,8 +272,8 @@ A minimal admin area, available only to platform administrators.
 | PRIV-2 | The provided form snippet includes a short privacy-notice line that the business can adapt and link to its own privacy policy. |
 | PRIV-3 | Owners can permanently delete an inquiry, or a customer with all of their data (DET-8, DET-9). |
 | PRIV-4 | Visitor IP addresses are not stored in readable form. Only an anonymised value is kept, for spam and rate-limit protection. |
-| PRIV-5 | Visitor data is used only so the business can respond to the inquiry. Flowdesk does not share it between businesses or with third parties beyond the email provider needed to send replies. |
-| PRIV-6 | Data retention is handled manually in the MVP: data is kept until deleted. |
+| PRIV-5 | Visitor data is used only so the business can respond to the inquiry. Flowdesk does not share it between businesses or with third parties beyond the email provider needed to send replies and to receive customers' replies. |
+| PRIV-6 | Data retention is handled manually in the MVP: data is kept until deleted. One exception: received emails that matched no inquiry (IN-2) or were not imported (IN-4, IN-5) are deleted automatically after **30 days**. |
 
 ---
 
@@ -253,15 +281,17 @@ A minimal admin area, available only to platform administrators.
 
 | Status | Rule | Shown in |
 |---|---|---|
-| **New** | Not answered **and** received less than 48 hours ago | List, detail, dashboard "New" |
-| **Awaiting response** | Not answered **and** received 48 hours ago or more | List, detail, dashboard "Awaiting response" and "Needs attention" |
-| **Answered** | At least one reply was successfully sent, **or** it was manually marked as answered | List, detail, dashboard "Answered" |
+| **New** | Not answered **and** the customer's latest message arrived less than 48 hours ago | List, detail, dashboard "New" and "Needs attention" |
+| **Awaiting response** | Not answered **and** the customer's latest message arrived 48 hours ago or more | List, detail, dashboard "Awaiting response" and "Needs attention" |
+| **Answered** | A reply written after the customer's latest message was successfully sent, **or** the inquiry was manually marked as answered after it | List, detail, dashboard "Answered" |
+
+The **customer's latest message** is the inquiry itself until the customer replies by email, and then their latest imported reply. A customer reply therefore makes an answered inquiry New again (unless the reply is older than the latest answer), and the 48-hour clock starts again from that reply.
 
 Flags that combine with any status:
 
 | Flag | Meaning |
 |---|---|
-| **Unread** | Not yet opened by the owner |
+| **Unread** | Not yet opened by the owner, or not since the customer's latest reply |
 | **Archived** | Hidden from the default list and from all dashboard numbers; visible under the Archived filter |
 
 A failed reply does **not** make an inquiry Answered.
@@ -282,8 +312,15 @@ A failed reply does **not** make an inquiry Answered.
 1. A visitor submits the contact form on the business's website.
 2. The inquiry appears in Flowdesk as **New** and **Unread**. The owner receives a notification email (if enabled).
 3. The owner opens the inquiry (it becomes read), reviews it, writes a reply and clicks **Send**.
-4. The reply appears in the history as **Sent**; the inquiry becomes **Answered**.
-5. The customer receives the email from the business's sender identity. If they reply, their reply goes to the business's normal inbox.
+4. The reply appears in the conversation as **Sent**; the inquiry becomes **Answered**.
+5. The customer receives the email from the business's sender identity. If they answer, see §7.7.
+
+### 7.7 Ongoing conversation (owner and customer)
+1. The customer answers the owner's reply from their normal email client.
+2. Within seconds, the answer appears in the inquiry's conversation in Flowdesk. The inquiry becomes **New** and **Unread** again (and is restored if it was archived), and the owner receives a "customer replied" email (if enabled).
+3. The owner opens the inquiry. A "New" marker shows where the unread part starts, and the page scrolls to it.
+4. The owner writes a follow-up in the composer below the thread. It quotes the customer's latest reply and threads with the earlier emails in the customer's mail client.
+5. The follow-up appears as **Sent**; the inquiry becomes **Answered** again. This repeats for as long as the conversation goes on.
 
 ### 7.3 Failed send and retry (owner)
 1. The owner sends a reply, and the email provider rejects it.
@@ -319,7 +356,7 @@ A failed reply does **not** make an inquiry Answered.
 | Account suspended | Owner of a suspended business | Explains the suspension, with contact instructions |
 | Dashboard | Owner | Stats, chart, recent inquiries, needs attention, activity feed |
 | Inquiries | Owner | Table with filter, search, sort and pagination |
-| Inquiry detail | Owner | Customer info, original inquiry, status, history, reply composer, actions |
+| Inquiry detail | Owner | Customer info, status, the conversation as a chat thread (original inquiry, replies both ways), reply composer, actions |
 | Settings (Business, Email, Integration, Account tabs) | Owner | Manage business, email, integration info and account |
 | Admin: businesses | Administrator | List of all businesses |
 | Admin: create business | Administrator | Onboard a new business and invite its owner |
@@ -356,16 +393,18 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 - Dashboard: stat cards, weekly activity chart, recent inquiries, needs attention, activity feed
 - Inquiry list: status filter, search, sort, pagination, unread highlighting
 - Inquiry detail: customer info, original inquiry, history, actions
-- Email replies (one per inquiry) with business sender identity, signature, optional BCC, quoted original, Sent/Failed status and Retry
+- Email conversations: replies and any number of follow-ups with business sender identity, signature, optional BCC, the customer's latest message quoted, threading, Sent/Failed status and Retry
+- Customer replies imported into the conversation (plain text, attachment filenames only), reopening the inquiry as unanswered and unread
 - Manual "mark as answered", archive/restore, delete inquiry, delete customer
-- New-inquiry notification emails (toggle)
+- New-inquiry and customer-replied notification emails (toggles)
 - Business, email, integration and account settings
 - Minimal admin area: businesses, onboarding, connected websites, sender identity, suspension
 - Responsive layout, light/dark mode, English UI
 
 ### 10.2 Out of scope (MVP)
-- Customer replies imported into Flowdesk (inbound email sync)
-- Follow-up replies (more than one reply per inquiry)
+- Importing attachments or formatting from customer replies (filenames only)
+- Re-fetching customer replies that the email provider could not deliver to Flowdesk (the provider's own retries are the only recovery)
+- Live updates of an open page when a customer replies (consistent with DASH-8)
 - Automatic confirmation email to visitors
 - Email delivery, bounce and open tracking
 - Automatic retries of failed emails
@@ -396,15 +435,11 @@ Businesses will be able to create and send invoices from their inquiry workflow:
 
 *Designed for now:* customers are already stored as their own records per business, so invoices can attach to them directly.
 
-### 11.2 Planned: Two-way email (customer replies in Flowdesk)
-Customer replies sent from their normal email client will appear in the inquiry's communication history.
+### 11.2 In scope since 2026-11-20: Two-way email (customer replies in Flowdesk)
+Customer replies sent from their normal email client appear in the inquiry's conversation. See REP-4, REP-12 and the Customer replies requirements (IN-1 to IN-11) in §5.6, plus NOT-4 and NOT-5.
 
-*Designed for now:* the history already distinguishes outgoing and incoming messages, every outgoing email carries threading information, and every inquiry has a unique reply reference. Turning this on later changes where replies are routed, not how data is stored.
-
-### 11.3 Planned: Follow-up replies
-The owner will be able to send more than one reply on the same inquiry, and each follow-up will thread with the earlier emails in the customer's mail client.
-
-*Designed for now:* every reply already carries its own email `Message-ID`, and messages have columns for the threading headers. The database rule that allows only one reply per inquiry is a single index that is dropped when follow-ups are turned on.
+### 11.3 In scope since 2026-11-20: Follow-up replies
+The owner can send any number of replies on the same inquiry, and each follow-up threads with the earlier emails in the customer's mail client. See REP-6, REP-6a, REP-10 and REP-11.
 
 ### 11.4 Planned: Self-registration
 Businesses sign up themselves and start in a "pending" state until approved or onboarded.
@@ -435,5 +470,6 @@ Businesses sign up themselves and start in a "pending" state until approved or o
 |---|---|---|
 | Buy a domain for Flowdesk | Before launch | Needed for the default sender addresses, account emails and the app address. Until then, development uses a test sender that only delivers to the developer's own email. |
 | Verify the Flowdesk mail domain with the email provider | Before launch | One-time DNS setup |
+| Receiving domain for reply addresses | Before launch | Development uses the email provider's own receiving domain. Before launch, reply addresses move to Flowdesk's own domain (e.g. `inbound.<domain>`). Replies to emails sent before the switch still arrive while the old receiving domain stays active |
 | Privacy-notice wording for the form snippet | Before launch | Short generic line; each business links its own privacy policy |
 | Support contact shown on the "Account suspended" page | Before launch | Email address of the administrator |

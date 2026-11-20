@@ -4,8 +4,8 @@
 |---|---|
 | Audience | Developers working on Flowdesk |
 | Related | [PRD.md](PRD.md) (what and why), [DB.md](DB.md) (database schema, RLS, functions) |
-| Status | Agreed for MVP development. Code is at scaffold stage |
-| Last updated | 2026-11-06 |
+| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20; Phase 11's real end-to-end test through a tunnel is still to do |
+| Last updated | 2026-11-20 |
 
 > **Before writing code:** this project uses **Next.js 16**, which differs from older versions. Read the relevant guide in `node_modules/next/dist/docs/` first (see `AGENTS.md`). The guides most relevant here:
 > - `01-app/02-guides/authentication-with-cache-components.md`
@@ -29,6 +29,7 @@ flowchart LR
     subgraph App["Flowdesk (Next.js 16 on Vercel)"]
         API["Intake API<br/>/api/v1/forms/:formKey/inquiries"]
         UI["CRM app<br/>dashboard · inquiries · settings · admin"]
+        WH["Inbound webhook<br/>/api/webhooks/resend/inbound"]
     end
     DB[("Supabase<br/>Postgres + Auth + Storage")]
     RS[Resend]
@@ -40,15 +41,19 @@ flowchart LR
     API -- "new-inquiry notification" --> RS
     Owner -- "browser" --> UI
     UI -- "queries under RLS" --> DB
-    UI -- "send reply" --> RS
-    RS -- "reply email" --> Cust
-    RS -- "notification email" --> Owner
-    Cust -. "replies go to business inbox (MVP)" .-> Owner
+    UI -- "send reply / follow-up" --> RS
+    RS -- "reply email (Reply-To: reply+token@…)" --> Cust
+    Cust -- "answers by email" --> RS
+    RS -- "email.received (signed)" --> WH
+    WH -- "fetch body (full-access key)" --> RS
+    WH -- "import as inbound message (service role)" --> DB
+    WH -- "customer-replied notification" --> RS
+    RS -- "notification emails" --> Owner
 ```
 
 The system has two independent parts:
 - **Business websites.** Their own design, technology and hosting. They only need to send an HTTP POST to the intake API with a form key.
-- **Flowdesk.** It receives the inquiry, finds the source and business from the form key, stores the inquiry, and makes it available in that business's dashboard.
+- **Flowdesk.** It receives the inquiry, finds the source and business from the form key, stores the inquiry, and makes it available in that business's dashboard. Replies go out through Resend with the inquiry's reply address as Reply-To. Customer answers to that address come back through Resend's receiving webhook and are imported into the inquiry (§10).
 
 ---
 
@@ -87,6 +92,7 @@ The system has two independent parts:
 | `@react-email/components` | dep | Reply and notification email templates as React components |
 | `next-themes` | dep | Light/dark toggle (class strategy, matching `@custom-variant dark` in `globals.css`) |
 | `vitest` | dev dep | Unit tests for pure logic (validation, origin matching, reply content, formatting) |
+| `html-to-text`, `@types/html-to-text` | dep, dev dep | Phase 11: converts HTML-only customer replies to plain text on the server (§10.4). Today it is only a transitive dependency of React Email, so it is added directly |
 | shadcn components | via CLI/MCP | `sidebar`, `card`, `table`, `badge`, `input`, `textarea`, `label`, `field`, `select`, `tabs`, `dialog`, `alert-dialog`, `dropdown-menu`, `avatar`, `separator`, `skeleton`, `sonner`, `chart` (brings Recharts), `pagination`, `tooltip`, `breadcrumb`, `empty`, `spinner`. Check availability with the shadcn MCP first |
 
 ### 2.3 External services
@@ -95,7 +101,7 @@ The system has two independent parts:
 |---|---|---|
 | **Vercel** | Hosting, preview deployments, logs | Preview → dev DB; Production → prod DB |
 | **Supabase** | Postgres, Auth (email/password, invites), Storage (logos) | Dev: `zbpimhaqjuabdzjruxjd`. Prod: new project before launch |
-| **Resend** | Reply emails, new-inquiry notifications, and Supabase Auth emails via SMTP | One account, with a separate API key per environment |
+| **Resend** | Reply emails, notifications, Supabase Auth emails via SMTP, and **receiving** customer replies (inbound address + `email.received` webhook) | One account. Per environment: a send-only API key, and a full-access key used only to read received emails |
 
 ---
 
@@ -103,14 +109,14 @@ The system has two independent parts:
 
 | Topic | Rule |
 |---|---|
-| **Proxy** | `proxy.ts` (the Next 16 name for middleware) only **refreshes the Supabase session** and does **optimistic redirects** (no session → `/login`). It never does database lookups or real authorization. Its matcher excludes static assets **and `/api/v1/`**, so the public intake stays fast. |
+| **Proxy** | `proxy.ts` (the Next 16 name for middleware) only **refreshes the Supabase session** and does **optimistic redirects** (no session → `/login`). It never does database lookups or real authorization. Its matcher excludes static assets, **`/api/v1/`** and **`/api/webhooks/`**, so the public intake and the Resend webhook stay fast and are never redirected to `/login`. |
 | **Cache Components** | With `cacheComponents: true`, reading `cookies()`/`headers()` outside `<Suspense>` is a build error. Any component that reads the session sits **inside a `<Suspense>` boundary**. Static chrome (sidebar frame, headings) renders into the static shell; user data streams in. Never `await` the session at the top level of a layout. Push it into a child component behind a boundary. |
 | **Escape hatch** | While building a route, `export const instant = false` may be used temporarily to let it block on the server. Remove it once the route follows the Suspense pattern. |
 | **Data Access Layer (DAL)** | All session and membership reads go through `lib/dal.ts` (`server-only`). Pages, server actions and route handlers call the DAL; they never read cookies or query memberships directly. |
 | **Caching tenant data** | **No server-side caching of tenant data** in the MVP (no `use cache` on inquiry, customer or message queries). This avoids cross-tenant cache mistakes; RLS queries are fast enough. The DAL uses React `cache()` for per-request de-duplication. `use cache: private` may later wrap the identity lookup only, to make navigations instant, but never the suspension check. |
 | **Cache keys** | If `use cache` is ever used, keys and tags contain only stable ids, never emails or other personal data (keys are stored in plain text). |
 | **Mutations** | Server Actions (`'use server'`) in `lib/actions/*`. Each one: (1) calls the DAL, (2) validates input with zod, (3) performs the write, (4) calls `refresh()` from `next/cache` so the client router shows fresh data, (5) returns `{ ok: true } \| { ok: false, error }`. Forms use `useActionState` for pending and error states. |
-| **Background work** | `after()` from `next/server` for work that must not delay the response (new-inquiry notification email). |
+| **Background work** | `after()` from `next/server` for work that must not delay the response: the new-inquiry, customer-replied and misdirected-reply notification emails. |
 | **Route props** | Use the global `PageProps<'/route'>` / `LayoutProps<'/route'>` helpers (already used in `app/layout.tsx`). `params` and `searchParams` are Promises. |
 | **Prefetching** | `partialPrefetching` is on. Links to `/inquiries/[id]` from lists may use `prefetch={true}` where instant opening is worth one server call per link. |
 
@@ -146,21 +152,28 @@ app/
     businesses/new/page.tsx
     businesses/[id]/page.tsx
   api/v1/forms/[formKey]/inquiries/route.ts   Public intake (POST, OPTIONS)
+  api/webhooks/resend/inbound/route.ts       Resend email.received webhook (POST), Phase 11 (§10.2)
   form-result/page.tsx               Public fallback result page for plain HTML forms (§7.3)
 components/
   ui/                                shadcn components (generated, do not hand-edit beyond variants)
   app/                               Owner-area components: app-sidebar, stat-card, inquiry-table,
                                      status-badge, timeline, reply-composer, code-snippet, …
+  app/inquiry-detail/thread-view.tsx Client wrapper for the chat thread: collapse, "New" marker, scroll (Phase 10)
   admin/                             Admin components
 emails/
   reply-email.tsx                    Customer reply template
   new-inquiry-email.tsx              Owner notification template
+  customer-reply-email.tsx           "Customer replied" notification (Phase 11)
+  misdirected-reply-email.tsx        "Your email didn't reach the customer" notice (Phase 11)
   components/                        Shared email layout
 lib/
   dal.ts                             getSession, requireUser, requireBusiness, requirePlatformAdmin
   actions/                           Server actions: auth.ts, inquiries.ts, replies.ts, settings.ts, admin.ts
   intake/                            schema.ts, origin.ts, rate-limit.ts, config.ts, respond.ts
   email/                             sender.ts, reply-content.ts, send-errors.ts, notify.ts, render.ts
+  inbound/                           parse.ts (pure: addresses, headers, auto-reply check, plain text,
+                                     quote stripping), process.ts (the import pipeline), Phase 11
+  inquiry-list.ts, inquiry-timeline.ts  Pure list and thread helpers (sort orders, collapse range)
   format.ts                          Date and time formatting in the business timezone
   queries/dashboard.ts               Dashboard reads (stats, chart, recent, needs attention, feed)
   time.ts                            requestTime(): the clock for server components, read only after a request-time API (§3)
@@ -173,16 +186,18 @@ utils/
   supabase/server.ts                 (existing) server client (cookies)
   supabase/middleware.ts             (existing, to fix) session refresh for proxy.ts
   supabase/admin.ts                  (new) secret-key client, server-only
-  resend/client.ts                   (existing, to extend) Resend client + sendEmail
+  resend/client.ts                   Resend client + sendEmail; getResendFullAccess() for inbound reads (Phase 11)
 supabase/
   config.toml
   migrations/                        See DB.md §12
   seed.sql
+  seed-conversations.sql             Insert-only demo conversations (Phase 11, DB.md §11)
   tests/rls.sql                      RLS isolation checks
 scripts/
   seed-dev-users.ts                  Creates dev auth users through the Admin API
   dev-auth-link.ts                   Prints invite / recovery links without sending email (dev only)
   test-site/serve.ts                 Local test website on port 5500 (HTML + JavaScript forms), `npm run test-site`
+  simulate-inbound.ts                Posts a signed, simulated customer reply to the local webhook, `npm run simulate:inbound` (§10.5)
 proxy.ts                             (existing) calls the session refresh
 docs/                                PRD.md, Tech.md, DB.md, ui-rules.md
 ```
@@ -198,7 +213,7 @@ docs/                                PRD.md, Tech.md, DB.md, ui-rules.md
 | Browser | `utils/supabase/client.ts` | Publishable | Yes | Logo upload to Storage only (direct upload). Everything else goes through the server |
 | Server (user) | `utils/supabase/server.ts` | Publishable + user cookies | **Yes** | All owner reads, and owner writes allowed by RLS and grants (settings, `read_at`, deletes, status RPCs) |
 | Proxy | `utils/supabase/middleware.ts` | Publishable + request cookies | Yes | Session refresh only |
-| **Admin (new)** | `utils/supabase/admin.ts` | **`SUPABASE_SECRET_KEY`** | **Bypassed** | Only: (1) the intake route, (2) the `/admin` area, (3) **message writes** for replies (§9.2), (4) the notification job, (5) dev seeding |
+| **Admin (new)** | `utils/supabase/admin.ts` | **`SUPABASE_SECRET_KEY`** | **Bypassed** | Only: (1) the intake route, (2) the `/admin` area, (3) **message writes** for replies (§9.2), (4) the notification jobs, (5) dev seeding, (6) the **inbound webhook pipeline** (§10.3), which has no signed-in user and is authorised by the webhook signature instead |
 
 ```ts
 // utils/supabase/admin.ts
@@ -227,7 +242,7 @@ Owners have no INSERT/UPDATE rights on `messages` (DB.md §8). If they could ins
 2. builds the message entirely on the server
 3. writes it with the admin client
 
-The `on_message_status` trigger keeps `answered_at` and the events consistent.
+The `on_message_status` and `on_inbound_message` triggers keep `answered_at`, `last_activity_at`, `message_count`, read state and the events consistent (DB.md §7.4).
 
 ### 5.3 Data Access Layer (`lib/dal.ts`)
 
@@ -487,16 +502,20 @@ if (!res.ok) {
 | Field | Production | Development (no `PLATFORM_SENDING_DOMAIN`) |
 |---|---|---|
 | From | `"{sender_name}" <{sender_email}>`. `sender_email` defaults to `{slug}@{PLATFORM_SENDING_DOMAIN}`, or an address on the business's `custom_sending_domain` once the admin verifies it in Resend | `"{sender_name}" <{RESEND_FROM_EMAIL}>` (`onboarding@resend.dev`, which only delivers to the Resend account owner's email) |
-| Reply-To | `reply_to_email ?? email` | same |
+| Reply-To | The inquiry's **reply address** `reply+{inquiries.reply_token}@{INBOUND_EMAIL_DOMAIN}` (agreed 2026-11-20, PRD REP-4). Fallback when `INBOUND_EMAIL_DOMAIN` is empty: `reply_to_email ?? email` | same. Dev uses Resend's managed `*.resend.app` receiving domain |
 | BCC | `email` if `bcc_replies` | same |
+
+`resolveSender(business, env, replyToken?)` returns the reply address when both a token and `env.inboundDomain` are set (`senderEnvFromProcess()` reads `INBOUND_EMAIL_DOMAIN`), and the fallback otherwise. The pure helpers `replyAddress(token, domain)` and `parseReplyToken(address, domain)` build and read the address. `parseReplyToken` accepts only `reply+<32 hex>@<domain>`, case-insensitive, and returns null for anything else. The composer's From / To / Subject line never shows the Reply-To. `reply_token` is read on the server only and never sent to the browser.
 
 Until the domain exists, `create_business_with_owner` stores a placeholder `sender_email` (`{slug}@mail.flowdesk.invalid`). After the domain is verified, a one-off SQL update rewrites placeholder addresses.
 
-Platform emails (new-inquiry notifications) are sent from `"Flowdesk" <notifications@{PLATFORM_SENDING_DOMAIN}>`, or from `RESEND_FROM_EMAIL` in dev.
+Platform emails (new-inquiry, customer-replied and misdirected-reply notifications) are sent from `"Flowdesk" <notifications@{PLATFORM_SENDING_DOMAIN}>`, or from `RESEND_FROM_EMAIL` in dev. They have **no** Reply-To pointing at an inbound address, so answering one can never loop back into an inquiry.
 
 ### 8.2 Templates (`emails/`)
-- **`reply-email.tsx`.** Business logo header (public URL of `logo_path`), or the business name when there is no logo, then the owner's text (line breaks kept), the signature, a divider, and "On {date}, {customer} wrote:" with the quoted original message. No Flowdesk footer: the email carries the business's identity. The plain-text version is built by `buildReplyText()` in `lib/email/reply-content.ts`, not by React Email's converter, so it is exactly what `messages.body_text` stores and "Show full email" displays. User text is rendered as text nodes and is never injected as raw HTML.
+- **`reply-email.tsx`.** Business logo header (public URL of `logo_path`), or the business name when there is no logo, then the owner's text (line breaks kept), the signature, a divider, and "On {date}, {author} wrote:" with the quoted message. The quote is the customer's **latest message**: their latest imported reply (its `content`, `from_name` or the customer's name, and `received_at`), or the original inquiry when they have not replied (PRD REP-6). The `ReplyParts` shape (`customerName`, `receivedAt`, `original`) is unchanged; `sendReply` passes different values in. No Flowdesk footer: the email carries the business's identity. The plain-text version is built by `buildReplyText()` in `lib/email/reply-content.ts`, not by React Email's converter, so it is exactly what `messages.body_text` stores and "Show full email" displays. User text is rendered as text nodes and is never injected as raw HTML.
 - **`new-inquiry-email.tsx`.** Flowdesk-branded. Customer name, subject, the first 300 characters of the message, the source name, the received time (business timezone) and an "Open in Flowdesk" button linking to `{APP_URL}/inquiries/{id}`.
+- **`customer-reply-email.tsx`** (Phase 11). Flowdesk-branded, like the new-inquiry email. The customer's name, the inquiry subject, the first 300 characters of the reply's `content`, the received time (business timezone), an "Open in Flowdesk" button, and a footer saying it can be turned off in Settings → Email. Subject: `{name} replied: {subject}`. Copy under `en.emails.customerReply`.
+- **`misdirected-reply-email.tsx`** (Phase 11). Flowdesk-branded. "Your email didn't reach {customer name}": it explains that emails sent from the owner's own inbox to a reply address go to Flowdesk, not to the customer, and asks them to reply in Flowdesk. An "Open in Flowdesk" button. It does not repeat the owner's text. Subject: `Not delivered to {name}: {subject}`. Copy under `en.emails.misdirectedReply`.
 - The default signature is `{owner full_name}\n{business name}`, used when `signature` is null.
 - Dates come from `lib/format.ts` (`Intl.DateTimeFormat` with the business `timezone`).
 
@@ -516,62 +535,125 @@ The existing `sendEmail()` wrapper should be extended:
 | `sending` | Row created; the provider call is in progress | Spinner |
 | `sent` | Resend accepted the email (`sent_at`, `provider_message_id` set) | "Sent" |
 | `failed` | Resend returned an error (`error_message` set) | "Failed: {friendly reason}" + **Retry** |
+| `received` | Inbound only: an imported customer reply | Left bubble, no badge |
 
 A `sending` row older than 2 minutes means the process died mid-send. It is shown as "Unknown: check before retrying" and offers Retry.
 
-**One reply per inquiry (agreed 2026-11-08, PRD REP-11).** The partial unique index `messages_one_outbound_per_inquiry` (DB.md §9) allows one outbound message per inquiry, so two tabs or a double submit can never send twice. Follow-ups, with `In-Reply-To` / `References` threading, are planned (PRD §11.3); turning them on drops that index.
+**Follow-ups (agreed 2026-11-20, PRD REP-11).** Any number of outbound messages per inquiry. Migration 10 dropped `messages_one_outbound_per_inquiry` (it allowed one per inquiry, 2026-11-08). A double submit still cannot send twice: the composer's message id is the primary key, so a repeat hits `23505` before the provider is called. Two tabs can each send their own follow-up, which is now allowed.
 
 **Error reasons (agreed 2026-11-08, PRD REP-8).** `error_message` stores the provider's raw error as `"{name} ({statusCode}): {message}"` (`formatProviderError` in `lib/email/send-errors.ts`), and the failure is logged with ids only. The detail query maps it to a short, plain-language sentence with `describeSendError` on the server, so the raw text is never rendered. Resend's test-mode error names the Resend account's own address, which is one reason it is not shown.
 
 ### 9.2 Send reply (`lib/actions/replies.ts` → `sendReply`)
-1. `requireBusiness()`. Validate `{ inquiryId, messageId, content }` with `replySchema` (content trimmed, 1–10,000 characters). `messageId` is a UUID generated by the composer when it mounts, so a double-submit hits the primary key and cannot send twice.
-2. **RLS read** of the inquiry from `inquiries_view` with the user client (customer, subject, message, created_at, is_archived). Stop if it is not found or archived (archived inquiries are read-only).
-3. Stop if the inquiry already has an outbound message (a friendly early check; the unique index is the real guard).
+1. `requireBusiness()`. Validate `{ inquiryId, messageId, content }` with `replySchema` (content trimmed, 1–10,000 characters). `messageId` is a UUID generated by the composer for each reply, so a double-submit hits the primary key and cannot send twice.
+2. **RLS read** of the inquiry from `inquiries_view` with the user client (customer, subject, message, created_at, is_archived, `reply_token`). Stop if it is not found or archived (archived inquiries are read-only). `reply_token` stays on the server.
+3. Load the inquiry's messages (RLS read) to build the thread: the `rfc_message_id`s of earlier **sent outbound and inbound** messages, oldest first, and the latest inbound message for the quote.
 4. Build the email on the server:
-   - **Recipient:** the inquiry's `customer_email`.
-   - **Subject:** `replySubject()`: `Re: {subject}`, with line breaks removed and no second `Re:` when the subject already starts with one.
-   - **Sender:** `resolveSender()` (§8.1).
-   - **Body:** `buildReplyText()` gives the plain text (also stored as `body_text`), and `renderReplyEmail()` gives the HTML.
-   - **Header:** `Message-ID: <{messageId}@{domain of the From address}>`. No `In-Reply-To` / `References` (no follow-ups yet).
-5. Insert the `messages` row with the **admin client**: `status 'sending'`, `attempt_count 1`, `last_attempt_at`, `sent_by = userId`, and all snapshots. A unique violation (`23505`) means the inquiry already has a reply: stop without sending.
-6. ``sendEmail(payload, { idempotencyKey: `${messageId}:1` })``. A thrown error counts as a failure.
-7. Update the row with the admin client: `sent` + `sent_at` + `provider_message_id`, or `failed` + `error_message`. The DB trigger sets `answered_at` (first success) and inserts the `reply_sent` / `reply_failed` event (DB.md §7.4).
-8. `refresh()` and return `{ ok: true }` or `{ ok: false, saved, error }`. Once the row is saved (sent or failed), the composer clears its text and draft and disappears (one reply per inquiry). Only when nothing was saved (validation, network, already replied) does it keep the text.
+   - **Recipient:** always the inquiry's `customer_email`, even after a reply from another address. Cc addresses are never added (PRD REP-2).
+   - **Subject:** `replySubject()`: `Re: {subject}`, with line breaks removed and no second `Re:` when the subject already starts with one. Always based on the original inquiry subject.
+   - **Sender:** `resolveSender(business, env, reply_token)` (§8.1).
+   - **Body:** `buildReplyText()` gives the plain text (also stored as `body_text`), and `renderReplyEmail()` gives the HTML. The quote is the customer's latest message (§8.2).
+   - **Headers:** `Message-ID: <{messageId}@{domain of the From address}>`. For follow-ups, `threadHeaders(rfcIds)` in `lib/email/reply-content.ts` (pure) adds `In-Reply-To` = the latest earlier id and `References` = the first id plus the last 10, space-separated. With no earlier messages there are no threading headers. Both are stored in `in_reply_to` and `references_header`.
+5. Insert the `messages` row with the **admin client**: `status 'sending'`, `attempt_count 1`, `last_attempt_at`, `sent_by = userId`, and all snapshots. A unique violation (`23505`) now means only that this `messageId` was already submitted: stop without sending and return `saved: false`.
+6. ``sendEmail(payload, { idempotencyKey: `${messageId}:1` })``, with `In-Reply-To` and `References` in `headers` when set. A thrown error counts as a failure.
+7. Update the row with the admin client: `sent` + `sent_at` + `provider_message_id`, or `failed` + `error_message`. The DB trigger then updates the inquiry (answered state, `last_activity_at`, `message_count`) and inserts the `reply_sent` / `reply_failed` event (DB.md §7.4).
+8. `refresh()` and return `{ ok: true }` or `{ ok: false, saved, error }`. Once the row is saved (sent or failed), the composer clears its text and draft **and resets its message id** (`messageId.current = null`), so the next follow-up gets a new id. Without the reset, the next send would reuse the id, hit `23505` and never send. The composer stays on the page. Only when nothing was saved (validation, network, duplicate id) does it keep the text and the id.
+
+**When does a sent reply answer the inquiry?** (agreed 2026-11-20, PRD REP-10.) Only when it was written at or after the customer's latest message: `messages.created_at >= inquiries.last_customer_message_at`. The trigger, `mark_inquiry_unanswered` and the detail page's `hasSentReply` all use this one rule (DB.md §7.3, §7.4).
 
 **Retry** (`retryMessage(messageId)`):
 - Start with an RLS read of the message and its inquiry: the message must be `failed` or stale `sending`, and the inquiry must not be archived.
-- **Claim** the attempt with one admin-client update that sets `status 'sending'`, `attempt_count = n + 1`, `last_attempt_at`, and the sender snapshots from the business's **current** settings (`from_name`, `from_email`, `reply_to_email`, `bcc_email`; agreed 2026-11-08, PRD REP-9). It only matches while `attempt_count` and `status` are still what was read, so a second click finds no row and stops.
-- Resend the **stored** `subject`, `body_html`, `body_text`, recipient and `Message-ID`, with the current sender and idempotency key `${messageId}:${n + 1}`.
-- Then update the status as in step 7 (`sent` also clears `error_message`).
+- **Claim** the attempt with one admin-client update that sets `status 'sending'`, `attempt_count = n + 1`, `last_attempt_at`, and the sender snapshots from the business's **current** settings (`from_name`, `from_email`, `reply_to_email`, `bcc_email`; agreed 2026-11-08, PRD REP-9). `reply_to_email` is the inquiry's current reply address. It only matches while `attempt_count` and `status` are still what was read, so a second click finds no row and stops.
+- Resend the **stored** `subject`, `body_html`, `body_text`, recipient, `Message-ID`, `in_reply_to` and `references_header` (unchanged), with the current sender and idempotency key `${messageId}:${n + 1}`.
+- Then update the status as in step 7 (`sent` also clears `error_message`). The retried reply keeps its place in the thread (ordered by `created_at`) and its original quote. If the customer replied in between, it does not answer that newer reply.
 
-Check during testing whether Resend keeps the custom `Message-ID` header. If it doesn't, follow-ups (later) will store Resend's id and use custom `X-Flowdesk-Message-Id` and `References` headers instead. Inbound routing does not depend on it, because it uses `reply_token` (§10).
+**Open item, checked in the Phase 11 end-to-end test:** does Resend keep our custom `Message-ID`? Compare the `In-Reply-To` of a real Gmail answer with our stored `rfc_message_id`, and record the result here. If Resend replaces it, header matching (§10.3 step 3) falls back to nothing, but matching by reply address still works for every reply sent from Flowdesk.
 
-### 9.3 Owner notification (`lib/email/notify.ts`)
-Called inside `after()` from the intake route, using the admin client:
-1. Load the inquiry, its business and its source.
-2. Skip if `notify_new_inquiry` is false.
-3. Send with `idempotencyKey: notify:{inquiryId}`.
-4. Log errors with `console.error` (visible in Vercel logs).
+### 9.3 Owner notifications (`lib/email/notify.ts`)
+All three run inside `after()`, use the admin client, never throw, and log errors with ids only (`console.error`, visible in Vercel logs). They reuse `platformFrom()` and `shorten()` (300 characters). Notifications are not stored in `messages`.
 
-Notifications are not stored in `messages`.
+| Function | Called from | Skips when | Idempotency key |
+|---|---|---|---|
+| `notifyNewInquiry(inquiryId)` | intake route | `notify_new_inquiry` is false | `notify:{inquiryId}` |
+| `notifyCustomerReply(messageId)` (Phase 11) | inbound pipeline, after an import | `notify_customer_reply` is false; the business is not `active`; **or** the inquiry is unread and has another inbound message received before this one with `received_at > coalesce(seen_until, '-infinity')`, i.e. an earlier customer reply the owner has not opened yet (PRD NOT-4) | `notify-reply:{messageId}` |
+| `notifyMisdirectedReply(inboundEmailId)` (Phase 11) | inbound pipeline, after an `ignored` / `from_business` outcome | the business is not `active` (no toggle, PRD NOT-5) | `notify-misdirected:{inboundEmailId}` |
 
 ---
 
-## 10. Future: inbound email sync (designed now, built later)
+## 10. Inbound email: customer replies (Phase 11, agreed 2026-11-20)
 
-The goal is for customer replies from normal email clients to appear in the inquiry timeline. Nothing in the MVP schema needs to change for this:
+Customer answers to any reply are imported into the inquiry's conversation (PRD IN-1 to IN-11). Nothing is forwarded to the business's inbox; the owner gets a "customer replied" notification instead (§9.3).
 
-1. Verify an inbound subdomain (e.g. `inbound.<domain>`) for **Resend Receiving** (the SDK already supports received emails and forwarding).
-2. Change the reply-to for outbound replies to `reply+{inquiries.reply_token}@inbound.<domain>`. This is a change in `lib/email/sender.ts` only.
-3. Add a webhook route `app/api/webhooks/resend/inbound/route.ts`:
-   1. Verify the signature.
-   2. Store the raw payload in `inbound_emails`.
-   3. Resolve the inquiry by `reply_token` in the recipient address, falling back to `In-Reply-To`/`References` → `messages.rfc_message_id`.
-   4. Insert a `messages` row (`direction 'inbound'`, `status 'received'`) with the parsed reply text as `content`.
-   5. Forward a copy to the business email so their inbox still receives replies.
-4. Add `customer_replied` to `inquiry_event_type` if the activity feed should show it.
+### 10.1 Setup
+- **Receiving address.** For now, Resend's managed receiving domain (`<id>.resend.app`), set in `INBOUND_EMAIL_DOMAIN`. Before launch, verify `inbound.<domain>` for Resend Receiving and change the variable (PRD §12). Every reply carries `reply+{reply_token}@{INBOUND_EMAIL_DOMAIN}` as its Reply-To (§8.1).
+- **Webhook.** A Resend webhook for `email.received` that points at `{APP_URL}/api/webhooks/resend/inbound`. Create it with `resend.webhooks.create({ endpoint, events: ['email.received'] })` (full-access key) or in the Resend dashboard, and put its `signing_secret` in `RESEND_WEBHOOK_SECRET`. Resend cannot reach localhost, so in development the secret is generated locally for the simulate script (§10.5), and a real webhook exists only during a tunnel test. Creating or changing the webhook needs the owner's OK.
+- **Keys.** `RESEND_API_KEY` stays send-only. Reading a received email needs `RESEND_FULL_ACCESS_KEY`, which only `getResendFullAccess()` in `utils/resend/client.ts` uses (server-only, created lazily, never logged), and only the inbound pipeline calls it.
+- **The webhook carries metadata only.** `email.received` has `email_id`, `from`, `to`, `cc`, `bcc`, `received_for`, `message_id`, `subject` and attachment metadata. The text, HTML and headers come from `resend.emails.receiving.get(email_id)`, which returns `text`, `html`, `headers`, `message_id`, `created_at` and `attachments[]`.
 
-Every outbound reply already carries its own `Message-ID` (§9.2), so a customer's reply can be matched to it before and after the switch.
+### 10.2 Webhook route (`app/api/webhooks/resend/inbound/route.ts`)
+POST only, Node.js runtime, excluded from the proxy matcher (§3). There is no user session: the signature is the authorisation.
+
+| # | Step | Response |
+|---|---|---|
+| 1 | Read the body with `request.text()` under a 1 MB cap (a `Content-Length` check plus a capped read) | `413` when over |
+| 2 | Verify it with `resend.webhooks.verify({ payload, headers: { id, timestamp, signature }, webhookSecret })`, using the `svix-id`, `svix-timestamp` and `svix-signature` headers and `RESEND_WEBHOOK_SECRET` | `400` on failure |
+| 3 | Any event type other than `email.received` | `200`, ignored |
+| 4 | `await handleReceivedEmail(event)` (§10.3) | `200`; `500` when it throws, so Resend retries |
+
+Logs carry ids only (`email_id`, inquiry id, message id, outcome), never addresses, subjects or text (§14).
+
+### 10.3 Pipeline (`lib/inbound/process.ts` → `handleReceivedEmail(event)`)
+Server-only, admin client.
+
+1. **Deduplicate.** Insert an `inbound_emails` row (`provider_email_id = email_id`, `outcome 'pending'`, `payload` = the event's `data`, `from_email`, `subject`, `received_at`) with on-conflict-do-nothing. If the row already exists with `imported`, `unmatched` or `ignored`, stop: it is done. `pending` or `failed` means process it again (a retry).
+2. **Fetch** the email with `getResendFullAccess().emails.receiving.get(email_id)`. On failure, mark the row `failed` / `fetch_failed` and throw (500, Resend retries).
+   **Dev simulation:** when `process.env.NODE_ENV === "development"`, `email_id` starts with `sim_` and the signed payload carries `data.simulated` (text, html, headers, attachments), that is used instead of fetching. In production a simulated payload is never trusted.
+3. **Match:**
+   1. A token from `received_for`, then `to`, then `cc`, via `parseReplyToken(address, INBOUND_EMAIL_DOMAIN)`, looked up as `inquiries.reply_token`.
+   2. Else the thread ids (`threadIdsFromHeaders`) looked up as an **outbound** `messages.rfc_message_id`, giving its inquiry.
+   3. Else mark `unmatched` / `no_match`, keep the fetched text and headers in `content`, and stop.
+4. **Filter, in this order** (agreed 2026-11-20):
+   1. `isAutomatedEmail(headers, from)` → `ignored` / `auto_reply`. Stop. Nothing changes on the inquiry (PRD IN-5).
+   2. **Customer wins:** if the sender is the inquiry's `customer_email` or its customer's `email` (case-insensitive), import it (step 5), even when it is also the business's address. This also keeps development working, where the owner's Gmail is both the business and the test customer.
+   3. If the sender is the business's `email` or `reply_to_email` → `ignored` / `from_business` (typically the owner answering their own BCC copy, PRD IN-4), keep `content`, then `after(() => notifyMisdirectedReply(inboundEmailId))`. Stop.
+   4. Any other sender is imported and shown with "Sent from {address}" (PRD IN-3).
+5. **Insert the `messages` row:**
+   - `direction 'inbound'`, `status 'received'`, `customer_id` = the inquiry's customer
+   - `from_name` and `from_email` from `parseMailbox(from)`; `to_email` = the matched reply address (or the first `to` when matched by headers)
+   - `subject`
+   - `content` = `stripQuotedReply(toPlainText({ text, html }))`, cut at 20,000 characters
+   - `body_text` = `toPlainText(...)` in full, cut at 200,000 characters; `body_html` = null
+   - `is_truncated` = true when either was cut (PRD IN-9)
+   - `attachment_names` = the attachments' filenames (`null` names become "attachment")
+   - `provider_message_id` = `email_id`; `rfc_message_id` = the email's `message_id`, or `<inbound-{uuid}@flowdesk.invalid>` when missing
+   - `in_reply_to` and `references_header` from its headers
+   - `received_at` = the email's `created_at`
+   - Cc addresses are never read or stored (agreed 2026-11-20).
+   - A `23505` on `rfc_message_id` means this email was already imported (for example the same email delivered under two ids): link the existing message, mark `imported` / `already_imported`, and finish without a second notification.
+   - Replies to a **suspended** business are imported too (SUS-3); only the notification is skipped.
+6. **Record the result.** Mark the row `imported` with `business_id`, `inquiry_id`, `message_id` and `processed_at`; `content` stays null (the text lives in `messages`). The `on_inbound_message` trigger does the rest: count, activity and status clock, reopen, unread, auto-restore and the `customer_replied` event (DB.md §7.4).
+7. **Notify.** `after(() => notifyCustomerReply(messageId))` (§9.3).
+8. **Prune.** Delete `inbound_emails` rows with outcome `unmatched` or `ignored` older than 30 days (PRD PRIV-6). This runs in code on each webhook call. It is the feature's only DELETE.
+
+Unexpected errors mark the row `failed` with a reason code and rethrow, so the route answers 500 and Resend retries.
+
+### 10.4 Parsing (`lib/inbound/parse.ts`, pure, tested in `parse.test.ts`)
+- **`parseMailbox("Name <a@b>")`** → `{ name, email }`.
+- **`threadIdsFromHeaders(headers)`** → every `<…>` id in `In-Reply-To` and `References` (header keys compared in lower case).
+- **`isAutomatedEmail(headers, from)`** is true when any of these hold: `Auto-Submitted` is present and not `no`; `X-Autoreply` or `X-Autorespond` is present; `Precedence` is `bulk`, `junk`, `list` or `auto_reply`; the content type is `multipart/report`; the sender's local part is `mailer-daemon` or `postmaster`. No subject heuristics.
+- **`toPlainText({ text, html })`** uses `text`, or converts `html` with `html-to-text` (§2.2). Customer HTML is never stored or rendered.
+- **`stripQuotedReply(text)`** cuts at the first of: a line (or a pair of lines) matching `On … wrote:`, including our own `en.emails.reply.quoteHeader` form; `-----Original Message-----`; an Outlook `From:` + `Sent:` header block or a `________________________________` divider; a trailing block of `>`-quoted lines. When nothing is left, it returns the full text. Fixtures cover Gmail, Outlook, Apple Mail, no quote, and quote only.
+
+### 10.5 Testing in development
+- **`scripts/simulate-inbound.ts`** (`npm run simulate:inbound`), self-contained like the other scripts (plain Node cannot resolve `@/` or `server-only`):
+  - **Arguments:** `--inquiry <id> --text "…"`, plus optional `--from <addr>`, `--name`, `--quoted` (appends a Gmail-style quote), `--auto-reply`, `--attachments a.jpg,b.pdf`, `--no-token` (exercises header matching and the unmatched path), and two test flags: `--twice` (delivers the same event twice) and `--bad-signature` (expects `400`). It refuses to run against anything but the dev project and a local server.
+  - **Steps:** read the inquiry's `reply_token` with the Supabase secret key; build an `email.received` payload with `email_id: "sim_<uuid>"` and `data.simulated`; sign it svix-style (`v1,` + base64 HMAC-SHA256 over `${id}.${timestamp}.${body}`, keyed with the base64-decoded part of `RESEND_WEBHOOK_SECRET` after `whsec_`); POST it to `http://localhost:3000/api/webhooks/resend/inbound`.
+- **One real end-to-end test**, with the owner's OK for each outward step: install `cloudflared` (`winget install Cloudflare.cloudflared`), run `cloudflared tunnel --url http://localhost:3000`, create or update the Resend webhook to the tunnel URL (a quick tunnel gets a new URL each run) and set its `signing_secret`, then answer a Flowdesk reply from Gmail and watch it appear in the thread. Check the `Message-ID` open item in §9.2 at the same time.
+
+### 10.6 Deliberately not built (agreed 2026-11-20)
+- **No catch-up sync.** An email that Resend could not deliver to the webhook after its own retries is not re-fetched (no `emails.receiving.list()` job).
+- Cc addresses are not read, stored or used for follow-ups.
+- Attachments are not downloaded; only their filenames are kept.
+- No live update of an open page (PRD DASH-8).
 
 ---
 
@@ -587,22 +669,22 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 
 | Section | Query |
 |---|---|
-| Stat cards | `rpc('get_dashboard_stats', { p_business_id })`. Each card links to `/inquiries?status=…` |
+| Stat cards | `rpc('get_dashboard_stats', { p_business_id })`. Each card links to `/inquiries?status=…`. From Phase 11, New and Awaiting count from `last_customer_message_at`, so reopened conversations count again. Hints: New "Unanswered, waiting under 48 hours"; Awaiting "Unanswered for 48 hours or more since the customer's last message" |
 | Weekly chart | `rpc('get_inquiry_activity', { p_business_id, p_days: 7 })` (the last 7 days, ending today in the business timezone) → `currentWeek()` in `lib/activity-week.ts` picks the current Monday to Sunday week and fills days after today with 0 → shadcn `chart` (bar), labelled Mon … Sun (agreed 2026-11-20, PRD DASH-2) |
-| Recent inquiries | `inquiries_view`, `archived_at is null`, order `created_at desc`, limit 5 |
-| Needs attention | `inquiries_view`, `answered_at is null and archived_at is null`, order `created_at asc`, limit 3, plus a link to `/inquiries?status=unanswered&sort=asc` (oldest first, matching the card) |
-| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 6 |
+| Recent inquiries | `inquiries_view`, `archived_at is null`, order `created_at desc`, limit 5. Unchanged by customer replies (PRD DASH-3): rows keep the received time ("4 hours ago") and show the message-count icon (shared `InquiryRow`) |
+| Needs attention | `inquiries_view`, `answered_at is null and archived_at is null`, limit 3. Phase 10: order `last_activity_at asc`. Phase 11: order `last_customer_message_at asc` (the partial index), and `InquirySummary.waitingSince` = `last_customer_message_at` drives "waiting {age}". Links to `inquiriesHref({ status: "unanswered", sort: "activity_asc" })` |
+| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 6. Phase 11 adds `customer_replied` ("{name} replied", `RiReplyLine` in `components/app/event-icons.tsx`) |
 | Empty state | When `total = 0`: a shadcn `Empty` linking to Settings → Integration |
 
 ### 11.3 Inquiry list (`/inquiries`)
 - **Search params** (zod-parsed, invalid values fall back to defaults):
   - `status`: `all | new | awaiting | answered | unanswered | archived`, default `all` (non-archived)
   - `q`: search text
-  - `sort`: `desc | asc`
+  - `sort`: `activity | activity_asc | desc | asc` (Latest activity, Oldest activity, Newest received, Oldest received), default `activity` (`.catch("activity")`, agreed 2026-11-20). `inquiriesHref()` leaves `sort` out only when it is `activity`, so `desc` is now written into the URL. Old URLs without `sort` open the new default; old `sort=desc` / `sort=asc` links keep working
   - `page`: from 1
-- **Query:** `inquiries_view` with `{ count: 'exact' }` and `.range()` for 20 per page. Filters go on the base columns:
-  - `new`: `answered_at is null and created_at > now−48h`
-  - `awaiting`: `answered_at is null and created_at <= now−48h`
+- **Query:** `inquiries_view` with `{ count: 'exact' }` and `.range()` for 20 per page. `LIST_COLUMNS` include `last_activity_at` and `message_count`. The `activity*` sorts order by `last_activity_at`, the others by `created_at`, with `.order("id")` as the tiebreaker. Filters go on the base columns:
+  - `new`: `answered_at is null and last_customer_message_at > now−48h` (Phase 11; `created_at` before)
+  - `awaiting`: `answered_at is null and last_customer_message_at <= now−48h` (Phase 11; `created_at` before)
   - `answered`: `answered_at is not null`
   - `archived`: `archived_at is not null`
   - every other status: `archived_at is null`
@@ -610,9 +692,10 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 - **Source names:** loaded once per request from `inquiry_sources` and mapped by `source_id`. The column is only shown when the business has more than one source.
 - **UI (agreed 2026-11-07):**
   - shadcn `Table` from `lg` (1024px) up, with bold rows and a dot for unread inquiries. Below `lg` each inquiry is a stacked row (name, subject, status, date), reusing the dashboard's `InquiryRow`
-  - Columns: Status (`Badge`), Customer (name, with the email beneath it), Subject, Website (only when the business has more than one source), Received
+  - Columns: Status (`Badge`), Customer (name, with the email beneath it), Subject, Website (only when the business has more than one source), **Last activity** (same formatting as Received; agreed 2026-11-20), Received. Website and Received show only from `xl` (1280px) up, so the subject keeps room at `lg` next to the sidebar
+  - **Message count:** next to the subject, when `message_count > 0`, `RiChat3Line` and `message_count + 1` (the original inquiry included), from `components/app/message-count.tsx`. Screen-reader text: "{n} messages in this conversation". The stacked `InquiryRow` shows the same indicator; in the small-screen list its time is the last activity
   - Status filter: `Tabs` from `lg` up and a `Select` below. No counts on the filters, only a result summary ("Showing 21–40 of 134")
-  - Sort: a `Select` (Newest first / Oldest first) in the toolbar
+  - Sort: a `Select` labelled "Sort" in the toolbar with the four orders above
   - Search: name, email and subject, debounced (300 ms). `%`, `_`, `\` and `,` match literally. A `*` still acts as a wildcard, because PostgREST reads it as `%` in `ilike` values and it cannot be escaped (harmless: the search only covers the owner's own rows). Typing replaces the history entry; filter, sort and page changes push one, so Back restores the view (LIST-7). Any filter, sort or search change resets the page to 1
   - Received: absolute, in the business timezone: "7 Nov, 14:32", with the year added when it is not the current year
   - Pagination: shadcn `Pagination` with Prev/Next and page numbers with "…" gaps. A page number past the end redirects to the last page
@@ -621,42 +704,53 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 
 ### 11.4 Inquiry detail (`/inquiries/[id]`)
 - **Parallel queries:**
-  - the inquiry from `inquiries_view`
-  - its `messages` (asc)
-  - its `inquiry_events` (asc)
+  - the inquiry from `inquiries_view`, including `last_customer_message_at`, `last_activity_at` and `seen_until` (never `reply_token` in the returned object)
+  - its `messages` in **both directions** (asc), with `direction`, `from_email`, `received_at`, `attachment_names` and `is_truncated`
+  - its `inquiry_events` (asc), with `actor_id`
   - the source name
-- **Timeline:** messages (with status) merged with the non-message events (`marked_answered`, `marked_unanswered`, `archived`, `restored`) by time. `reply_sent` and `reply_failed` events are not repeated here because the message row shows its status; they appear in the dashboard feed.
+- **Timeline** (`lib/inquiry-timeline.ts`): messages merged with the non-message events (`marked_answered`, `marked_unanswered`, `archived`, `restored`) by time. `reply_sent`, `reply_failed` and `customer_replied` events are not repeated here, because the message bubble already shows them; they appear in the dashboard feed. Inbound items carry `state 'received'`, `fromName`, `fromEmail`, `attachmentNames`, `isTruncated`, and `differentSender` (`fromEmail` ≠ the inquiry's customer email, case-insensitive). A `restored` event with a null actor is labelled "Restored because the customer replied".
+- **Derived flags:**
+  - `hasSentReply` = a sent outbound message with `created_at >= last_customer_message_at` (the answering-reply rule, §9.2). It decides whether "Mark as unanswered" shows
+  - `composer.quotesCustomerReply` = an inbound message exists (the signature note then says the customer's latest reply is quoted)
+  - `firstNewMessageId` = when `is_unread`, the first inbound message with `received_at > seen_until` (any inbound message when `seen_until` is null)
 - **Mark as read:** a small client component calls the `markRead` server action once on mount if the inquiry is unread. This avoids writing during render. "Mark as unread" sets `read_at = null`.
 - **Actions** (server actions → RPCs from DB.md §7.3):
   - `mark_inquiry_answered`
-  - `mark_inquiry_unanswered`, shown only when `answered_manually` and there is no sent message
+  - `mark_inquiry_unanswered`, shown only when `answered_manually` and `hasSentReply` is false (no answering sent reply)
   - `set_inquiry_archived`
   - delete inquiry: user client `.delete()` + `AlertDialog`, then redirect to `/inquiries`
   - delete customer: user client `.delete()` on `customers` (cascade) + `AlertDialog` that lists the number of inquiries to be deleted
 - **Reply composer:** a `Textarea` with a character counter (max 10,000), Send disabled while pending or empty, toasts via `sonner`, and failed messages showing Retry.
 - **UI (agreed 2026-11-08):**
   - **Scope:** the detail page is built in Phase 5 without the composer. The composer, Retry and the reply email come in Phase 6. Until then the composer slot is empty (no "coming soon" text), and a failed reply shows "Failed: {reason}" without a Retry button
-  - **Layout:** two columns from `lg` up. Left: the original message, the timeline and (Phase 6) the composer. Right: the customer card and the details card (status, received time in the business timezone, website). One column below `lg`
-  - **Thread:** the original message is the first card, each reply is a card below it, and status events (archived, restored, marked answered or unanswered) are thin one-line rows between them
-  - **Replies in the timeline:** what the owner wrote, a status badge (Sent / Failed with the reason / Unknown if `sending` for over 2 minutes), the time, and a "Show full email" toggle that reveals the email as sent (`body_text`: signature and quoted original)
-  - **Actions:** in the header. "Mark as answered" (while unanswered) and "Archive" / "Restore" are buttons. A "…" menu holds "Mark as unread", "Mark as unanswered" (only when `answered_manually` and no sent reply), and, set apart and in red, "Delete inquiry" and "Delete customer"
-  - **Delete customer:** an `AlertDialog` that states what will be deleted (customer name, number of inquiries and replies). No typed confirmation
+  - **Layout:** two columns from `lg` up. Left: the thread and the composer. Right: the customer card and the details card (status, received time in the business timezone, **last activity** (Phase 11), website). One column below `lg`
+  - **Thread (chat bubbles, agreed 2026-11-20, PRD DET-4):** oldest first. The original inquiry is the first **left** (customer) bubble and keeps its "Original message" label and website line. Customer replies are left bubbles; the owner's replies are **right** bubbles labelled "You". Status events are thin centred rows. Bubbles are built from `Avatar` (initials) and Tailwind tokens: customer `bg-muted`, owner a primary tint such as `bg-primary/10` with a border, `max-w-[85%]` (90% on small screens). No new primitive
+  - **Owner bubbles:** what the owner wrote; beneath the bubble, the status badge (Sent / Failed with the reason / Unknown if `sending` for over 2 minutes) and the time; Retry as before; a "Show full email" toggle inside the bubble (`body_text`: signature and quote)
+  - **Customer reply bubbles:** name, time and content; "(No message text)" when empty; "Sent from {address}" when the sender differs; "{n} attachments not imported: a.jpg, b.pdf"; "This message was shortened because it was very long" when `is_truncated`; "Show full email" with `body_text`
+  - **`ThreadView`** (`components/app/inquiry-detail/thread-view.tsx`, client): receives the server-rendered bubbles as children. It owns:
+    - **Collapse:** pure `collapseRange(entries, firstNewMessage)` in `lib/inquiry-timeline.ts`, where `entries` holds each thread entry's message number (0 = original) or null for an event. With more than 6 messages (the original counts as one), it shows the original, a "Show N earlier messages" button (shadcn `Collapsible`), then the last 4. Status events in the hidden range are hidden too, and N counts messages only. `firstNewIndex` and everything after it are never hidden
+    - **"New" marker:** a `Separator` labelled "New" before `firstNewMessageId`
+    - **Scroll on mount (agreed 2026-11-20):** to the "New" marker when there is one; otherwise to the latest message only when the thread is taller than the viewport; otherwise no scroll (`scrollIntoView`, `block: "start"`)
+    - **Gotcha:** `MarkRead` calls `refresh()`, which re-renders the page as read and would remove the marker and re-collapse the new message. `ThreadView` therefore captures `firstNewIndex` and the collapse range in a `useState` initializer, once
+  - **Actions:** in the header. "Mark as answered" (while unanswered) and "Archive" / "Restore" are buttons. "Mark as answered" is also offered after a customer reopened the inquiry. A "…" menu holds "Mark as unread", "Mark as unanswered" (only when `answered_manually` and no answering sent reply), and, set apart and in red, "Delete inquiry" and "Delete customer"
+  - **Delete customer:** an `AlertDialog` that states what will be deleted (customer name, number of inquiries and messages; the count includes customer replies). No typed confirmation
   - **After an action:** Archive keeps you on the page with an "archived" banner, a Restore button and a toast. Mark as unread goes back to the list with a toast. Deleting an inquiry or a customer goes back to the list with a toast
   - **Archived inquiries are read-only:** the composer, Retry and the answered / unanswered actions are hidden until the inquiry is restored
   - **No "other inquiries" list:** the detail page does not list the customer's other inquiries (removed 2026-11-08 at the owner's request; PRD DET-1 still mentions it). The customer's inquiries remain reachable by searching the list for their email
   - **Back link:** "← Inquiries" returns to the exact list view the owner came from. The list links carry the view in a `back` search param. The detail page rebuilds the link from the parsed params with `inquiriesHref()`, so a crafted value can never redirect anywhere except `/inquiries?…`
   - **Composer extras (Phase 6):** Ctrl/Cmd+Enter sends. A To / From / Subject line sits above the textarea. Below it, the business's actual signature is shown in muted text (agreed 2026-11-08), with a note that it and the customer's original message are added to the email. The draft is saved in the browser (`localStorage`, key `flowdesk:reply-draft:{inquiryId}`) if the owner leaves before sending. No confirmation dialog before sending
-  - **Replies (agreed 2026-11-08):**
-    - **One reply per inquiry.** The composer shows only while the inquiry is not archived and has no reply yet, including inquiries marked answered manually. Once a reply exists (sent or failed) the composer is gone. A failed reply is sent again only with its Retry button
-    - **While sending:** the Send button shows a spinner and "Sending…", and the textarea is locked. The reply appears in the timeline when the provider answers (no optimistic insert)
-    - **After sending:** a saved reply (sent or failed) clears the text and the draft, and a toast reports the result. Nothing saved (validation, network, already replied) keeps the text
-    - **Retry** shows on failed and unknown replies, never on an archived inquiry. A failed reply cannot be discarded
+  - **Replies (agreed 2026-11-08, follow-ups 2026-11-20):**
+    - **Composer always present.** It shows below the thread whenever the inquiry is not archived (`!inquiry.isArchived`), with no limit on replies. A failed reply does not block it; it keeps its own Retry button
+    - **Signature note:** says what will be quoted: the customer's latest reply when `quotesCustomerReply`, else their original message
+    - **While sending:** the Send button shows a spinner and "Sending…", and the textarea is locked. The reply appears in the thread when the provider answers (no optimistic insert)
+    - **After sending:** a saved reply (sent or failed) clears the text and the draft, resets the composer's message id, and a toast reports the result. Nothing saved (validation, network, duplicate id) keeps the text
+    - **Retry** shows on failed and unknown replies, never on an archived inquiry. A failed reply cannot be discarded, and single messages cannot be deleted (PRD DET-4d)
 
 ### 11.5 Settings (`/settings/*`)
 | Tab | Writes |
 |---|---|
 | Business | User client `update` on `businesses` (column grants allow only the permitted fields). The timezone `Select` is built from `Intl.supportedValuesOf('timeZone')`. **Logo:** the browser client uploads directly to Storage `business-logos/{business_id}/logo-{ts}.{ext}` (Storage RLS, 1 MB, png/jpeg/webp), then a server action saves `logo_path` and deletes the previous file |
-| Email | **Built in Phase 6 with replies (agreed 2026-11-08).** `sender_name`, `reply_to_email`, `signature`, `bcc_replies`. The sender address is displayed read-only as the address customers actually see (`resolveSender()`, §8.1). An empty reply-to or signature is saved as `null` (use the default) |
+| Email | **Built in Phase 6 with replies (agreed 2026-11-08); changed in Phase 11 (2026-11-20).** `sender_name`, `signature`, `bcc_replies`, plus a **Notifications** section with two `Switch`es: "Email me about new inquiries" (`notify_new_inquiry`) and "Email me when a customer replies" (`notify_customer_reply`), each with the help text "Sent to {business email}". The **Reply-to field is removed**: a muted note says "When customers answer, their replies appear in Flowdesk." `emailSettingsSchema` drops `replyToEmail` and adds `notifyNewInquiry` and `notifyCustomerReply` (booleans); the action no longer writes `reply_to_email`. The sender address is displayed read-only as the address customers actually see (`resolveSender()`, §8.1). An empty signature is saved as `null` (use the default). The Business tab does not exist yet, so both notification toggles live here (PRD §5.9) |
 | Integration | Read-only: each source's name, allowed origins, key (with a copy button), and the HTML/JS snippets from §7.5 built with `NEXT_PUBLIC_APP_URL` |
 | Account | `profiles.full_name`; email change via `auth.updateUser({ email })`; password change via `auth.updateUser({ password })` |
 
@@ -722,6 +816,9 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 | `IP_HASH_SALT` | server | **add** | Random 32+ byte secret for IP hashing |
 | `INTAKE_LIMIT_PER_VISITOR` | server | optional | Max submissions per visitor and source per 10 minutes. Default `5`; dev uses `100` |
 | `INTAKE_LIMIT_PER_SITE` | server | optional | Max submissions per source per hour. Default `100`; dev uses `1000` |
+| `INBOUND_EMAIL_DOMAIN` | server | exists (dev, 2026-11-20) | The receiving domain for reply addresses (`reply+{token}@…`). Dev: Resend's `*.resend.app` domain. Prod: `inbound.<domain>`. Empty = replies fall back to the business's address and nothing is imported |
+| `RESEND_FULL_ACCESS_KEY` | server | exists (dev) | Full-access Resend key, used **only** by the inbound pipeline to read received emails (`getResendFullAccess()`, §10.1) |
+| `RESEND_WEBHOOK_SECRET` | server | exists (dev) | `whsec_…` signing secret of the `email.received` webhook. Dev: generated locally for `simulate:inbound`, replaced by the real `signing_secret` when a webhook is created |
 
 `.env*` files are git-ignored (already in `.gitignore`). On Vercel, set Preview values to the dev project and Production values to the prod project.
 
@@ -753,7 +850,9 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | Area | Control |
 |---|---|
 | Tenant isolation | RLS on every table; `anon` revoked; composite FKs; column grants; advisors clean |
-| Secrets | `SUPABASE_SECRET_KEY`, `RESEND_API_KEY` and `IP_HASH_SALT` are used only in `server-only` modules, never under a `NEXT_PUBLIC_` name |
+| Secrets | `SUPABASE_SECRET_KEY`, `RESEND_API_KEY`, `RESEND_FULL_ACCESS_KEY`, `RESEND_WEBHOOK_SECRET` and `IP_HASH_SALT` are used only in `server-only` modules, never under a `NEXT_PUBLIC_` name. The full-access key is used only by the inbound pipeline |
+| Inbound webhook | Every request is verified with the svix signature before anything is read or stored; failures get `400`. Body capped at 1 MB. Simulated payloads are honoured only when `NODE_ENV === "development"`. `reply_token` is never sent to the browser. `inbound_emails` is service-role only (RLS, no policies, all privileges revoked) |
+| Customer content | Customer email HTML is never stored or rendered: it is converted to plain text on the server and shown as text nodes. Attachments are never downloaded. Platform notification emails have no inbound Reply-To, so they cannot loop back into a conversation |
 | Authorization | DAL call at the top of every page, server action and route handler. Admin is guarded in the layout **and** in each action |
 | Account creation | Supabase public sign-ups disabled; invite-only |
 | Intake abuse | Origin allow-list, 16 KB limit, zod validation, optional honeypot, two rate limits, no reflection of submitted values in error messages |
@@ -769,7 +868,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 
 | Level | What | How |
 |---|---|---|
-| Unit | Intake schema, origin matching, redirect validation, sender resolution, reply subject and plain text, send-error mapping, date formatting, search escaping | Vitest (`*.test.ts` next to the module) |
+| Unit | Intake schema, origin matching, redirect validation, sender resolution (including the reply address and `parseReplyToken`), reply subject and plain text, `threadHeaders`, send-error mapping, date formatting, search escaping, list params and sort orders, `collapseRange`, inbound parsing (`parse.ts` fixtures), the notification email templates | Vitest (`*.test.ts` next to the module) |
 | Database / RLS | Owner A cannot select, update or delete any row of business B in any table. Suspended owners see no tenant data. Owners cannot update protected columns or insert messages. Service-only RPCs are not executable by `authenticated` | `supabase/tests/rls.sql`, run against dev inside `begin … rollback`, impersonating users with `set local role authenticated` + `set_config('request.jwt.claims', '{"sub":"<uuid>","role":"authenticated"}', true)` |
 | Advisors | No security or performance warnings | Supabase advisors after every migration |
 | Manual E2E | The checklist below | Local dev + a test HTML page served on `localhost:5500` |
@@ -795,8 +894,25 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
   - A forced failure (invalid from-domain) → Failed with the reason; Retry → Sent.
   - The BCC copy arrives when enabled.
   - The signature and quoted original appear.
-  - A second send on the same inquiry (two tabs) is refused: one reply per inquiry.
   - Archived inquiry: no composer and no Retry.
+- **Follow-ups (Phase 10):**
+  - After a sent reply the composer stays, and a second follow-up sends.
+  - In the received Gmail thread both emails thread together, and the second quotes the original inquiry.
+  - A forced failure (the `RESEND_FROM_EMAIL` trick) leaves the composer working, and Retry succeeds.
+  - A double-click on Send produces exactly one message.
+  - List: the default sort is Last activity, the inquiry just replied to is on top, the count icon shows, and `?sort=desc` still sorts by received date.
+  - The thread renders as bubbles; a seeded long thread collapses and expands; light, dark and mobile widths look right.
+- **Customer replies (Phase 11), with `npm run simulate:inbound`:**
+  - A reply to an answered inquiry: a left bubble with the quote stripped, "Show full email" shows everything; the inquiry is New and unread, the sidebar count goes up; the dashboard feed shows "replied" and Needs attention lists it; the "New" divider shows and survives the `MarkRead` refresh; a notification email arrives.
+  - A second reply before the owner opens the inquiry: imported, no second notification.
+  - `--auto-reply` → an `ignored` row and no change. `--no-token` with no matching headers → `unmatched`, not shown.
+  - `--from other@…` shows "Sent from". `--from` the business email (with a non-business customer) → ignored, and the "didn't reach the customer" email arrives. `--attachments` lists the names.
+  - A reply on an archived inquiry restores it ("Restored because the customer replied").
+  - The same payload twice imports once. A bad signature → `400`.
+  - Status rules: "Mark as answered" works after a customer reply and "Mark as unanswered" undoes it; a follow-up makes it Answered again; a reply older than the latest answer doesn't reopen it; an old failed reply retried after a customer reply is Sent but leaves the inquiry unanswered.
+  - Settings: both notification switches save; turning "customer replies" off stops that email.
+  - Real end-to-end through the tunnel (§10.5), and the `Message-ID` check (§9.2).
+  - "Delete customer" removes the inbound messages and the linked `inbound_emails` rows.
 - **Isolation:** signed in as owner B, opening owner A's inquiry URL → not found. A direct supabase-js query with B's session returns no A rows.
 - **Suspension:** the owner is redirected to `/suspended`; intake → `403`; reactivating restores access.
 - **Deletes:** deleting a customer removes all their inquiries and messages; the dashboard updates.
@@ -834,7 +950,9 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | 3 | Admin area: list, onboarding, sources and keys, sender settings, suspension | A business can be onboarded without SQL |
 | 4 | Intake API, owner notification, local test website. **The Integration settings tab is deferred** and built in a later round | All intake checklist items pass |
 | 5 | Inquiry list and detail: filters, search, pagination, read/unread, mark answered, archive, deletes, timeline | List and detail checklist items pass |
-| 6 | Replies (one per inquiry): template, send, history, failure, retry, BCC, signature, plus the Email settings tab (moved here from Phase 8, agreed 2026-11-08) | Reply checklist items pass |
+| 6 | Replies (one per inquiry at the time; follow-ups came in Phase 10): template, send, history, failure, retry, BCC, signature, plus the Email settings tab (moved here from Phase 8, agreed 2026-11-08) | Reply checklist items pass |
 | 7 | Dashboard: stats, chart, recent, needs attention, activity feed | Dashboard matches the seeded data |
 | 8 | Settings: business (with logo), account. (Email was built in Phase 6.) | Settings checklist items pass |
-| 9 | Polish and launch: responsive and empty/loading/error states, landing page, prod project, Resend domain and SMTP, Vercel env, first admin | Full manual checklist passes on production |
+| 9 | Polish and launch: responsive and empty/loading/error states, landing page, prod project, Resend domain and SMTP, **receiving domain `inbound.<domain>` and the production webhook**, Vercel env, first admin | Full manual checklist passes on production |
+| 10 | **Follow-up replies** (agreed 2026-11-20): migration `follow_up_replies`; any number of replies with threading headers and the customer's latest message quoted; composer always present; chat-bubble thread with collapse; Last activity column, activity sorts and message count | Follow-up checklist items pass |
+| 11 | **Customer replies** (agreed 2026-11-20): migrations `customer_replied_event` and `inbound_replies`; reply address as Reply-To; webhook route and import pipeline; reopen, unread, auto-restore; "New" marker; customer-replied and misdirected-reply notifications; Email tab Notifications section without the Reply-to field; dashboard and list on `last_customer_message_at`; insert-only demo conversations; one real end-to-end test through a tunnel | Customer-reply checklist items pass |

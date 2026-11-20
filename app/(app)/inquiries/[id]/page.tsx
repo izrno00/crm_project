@@ -4,9 +4,8 @@ import { Suspense } from "react";
 import { ArchivedBanner } from "@/components/app/inquiry-detail/archived-banner";
 import { DetailHeader } from "@/components/app/inquiry-detail/detail-header";
 import { DetailSkeleton } from "@/components/app/inquiry-detail/detail-skeleton";
-import { InquiryTimeline } from "@/components/app/inquiry-detail/inquiry-timeline";
+import { InquiryThread } from "@/components/app/inquiry-detail/inquiry-timeline";
 import { MarkRead } from "@/components/app/inquiry-detail/mark-read";
-import { OriginalMessage } from "@/components/app/inquiry-detail/original-message";
 import { ReplyComposer } from "@/components/app/inquiry-detail/reply-composer";
 import { CustomerCard, DetailsCard } from "@/components/app/inquiry-detail/side-cards";
 import { requireBusiness } from "@/lib/dal";
@@ -56,15 +55,11 @@ async function InquiryDetailView({
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">
-          <OriginalMessage inquiry={inquiry} timeZone={business.timezone} />
-          <InquiryTimeline
-            items={inquiry.timeline}
-            timeZone={business.timezone}
-            isArchived={inquiry.isArchived}
-          />
-          {/* One reply per inquiry (PRD REP-11): no composer once a reply exists (a failed one is
-              sent again with its Retry button), and none on an archived inquiry, which is read-only. */}
-          {!inquiry.isArchived && !inquiry.hasReply ? (
+          {/* Keyed by inquiry, so the thread's captured "New" marker never carries over to another one. */}
+          <InquiryThread key={`thread-${inquiry.id}`} inquiry={inquiry} timeZone={business.timezone} />
+          {/* Any number of replies (PRD REP-11): the composer is always below the thread, also after a
+              failed reply (which keeps its own Retry), but never on an archived inquiry, which is read-only. */}
+          {!inquiry.isArchived ? (
             <ReplyComposer
               key={inquiry.id}
               inquiryId={inquiry.id}

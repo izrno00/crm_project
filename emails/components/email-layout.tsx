@@ -42,3 +42,14 @@ export function EmailLayout({
 }
 
 export const emailColors = colors;
+
+// The "Open in Flowdesk" button shared by the notification emails.
+export const emailButtonStyle = {
+  backgroundColor: colors.text,
+  color: "#ffffff",
+  borderRadius: 999,
+  padding: "12px 22px",
+  fontSize: 14,
+  fontWeight: 600,
+  textDecoration: "none",
+} as const;

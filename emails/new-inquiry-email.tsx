@@ -1,5 +1,5 @@
 import { Button, Heading, Hr, Text } from "@react-email/components";
-import { EmailLayout, emailColors } from "@/emails/components/email-layout";
+import { EmailLayout, emailButtonStyle, emailColors } from "@/emails/components/email-layout";
 import { renderEmail } from "@/lib/email/render";
 import { en } from "@/lib/strings/en";
 
@@ -56,18 +56,7 @@ export function NewInquiryEmail(props: NewInquiryEmailProps) {
         {props.messagePreview}
       </Text>
 
-      <Button
-        href={props.openUrl}
-        style={{
-          backgroundColor: emailColors.text,
-          color: "#ffffff",
-          borderRadius: 999,
-          padding: "12px 22px",
-          fontSize: 14,
-          fontWeight: 600,
-          textDecoration: "none",
-        }}
-      >
+      <Button href={props.openUrl} style={emailButtonStyle}>
         {t.open}
       </Button>
     </EmailLayout>

@@ -19,6 +19,21 @@ export const getResend = () => {
   return resend;
 };
 
+let resendFullAccess: Resend | null = null;
+
+// Reading received emails needs a full-access key; RESEND_API_KEY stays send-only (Tech.md §10.1).
+// Only the inbound pipeline calls this. The key is never logged.
+export const getResendFullAccess = () => {
+  if (!resendFullAccess) {
+    const apiKey = process.env.RESEND_FULL_ACCESS_KEY;
+    if (!apiKey) {
+      throw new Error("RESEND_FULL_ACCESS_KEY is not set. Add it to .env.local.");
+    }
+    resendFullAccess = new Resend(apiKey);
+  }
+  return resendFullAccess;
+};
+
 type EmailBody =
   | { html: string; text?: string }
   | { html?: string; text: string };

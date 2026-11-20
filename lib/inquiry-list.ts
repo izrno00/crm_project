@@ -7,8 +7,20 @@ export const MAX_SEARCH_LENGTH = 100;
 export const STATUS_FILTERS = ["all", "unanswered", "new", "awaiting", "answered", "archived"] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
-export const SORT_ORDERS = ["desc", "asc"] as const;
+/**
+ * List orders (PRD LIST-5, agreed 2026-11-20): latest activity (the default), oldest activity, then
+ * newest and oldest received. `desc` / `asc` keep their old meaning, so old links still work.
+ */
+export const SORT_ORDERS = ["activity", "activity_asc", "desc", "asc"] as const;
 export type SortOrder = (typeof SORT_ORDERS)[number];
+export const DEFAULT_SORT: SortOrder = "activity";
+
+/** The column a sort order uses: last activity or received date. */
+export const sortColumn = (sort: SortOrder) =>
+  sort === "activity" || sort === "activity_asc" ? "last_activity_at" : "created_at";
+
+/** Whether a sort order puts the oldest first. */
+export const sortAscending = (sort: SortOrder) => sort === "activity_asc" || sort === "asc";
 
 export type InquiryListParams = {
   status: StatusFilter;
@@ -23,7 +35,7 @@ export function inquiriesHref(params: Partial<InquiryListParams> = {}): string {
   if (params.status && params.status !== "all") search.set("status", params.status);
   const q = params.q?.trim();
   if (q) search.set("q", q);
-  if (params.sort && params.sort !== "desc") search.set("sort", params.sort);
+  if (params.sort && params.sort !== DEFAULT_SORT) search.set("sort", params.sort);
   if (params.page && params.page > 1) search.set("page", String(params.page));
   const query = search.toString();
   return query ? `/inquiries?${query}` : "/inquiries";

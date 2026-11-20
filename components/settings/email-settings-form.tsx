@@ -12,6 +12,9 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldLegend,
+  FieldSeparator,
+  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -23,16 +26,17 @@ const t = en.settings.email;
 
 export type EmailSettingsDefaults = {
   senderName: string;
-  replyToEmail: string;
   signature: string;
   bccReplies: boolean;
+  notifyNewInquiry: boolean;
+  notifyCustomerReply: boolean;
 };
 
 type Props = {
   defaults: EmailSettingsDefaults;
   /** The address customers see as the sender (read-only; managed by the administrator). */
   senderAddress: string;
-  /** The business email: the default reply-to and the BCC address. */
+  /** The business email: the BCC address and where notifications go. */
   businessEmail: string;
   /** Used when the signature is left empty: owner name and business name. */
   defaultSignature: string;
@@ -44,10 +48,11 @@ export function EmailSettingsForm({ defaults, senderAddress, businessEmail, defa
   const [state, formAction, pending] = useActionState(updateEmailSettings, null);
   const id = useId();
   const [bcc, setBcc] = useState(defaults.bccReplies);
+  const [notifyNewInquiry, setNotifyNewInquiry] = useState(defaults.notifyNewInquiry);
+  const [notifyCustomerReply, setNotifyCustomerReply] = useState(defaults.notifyCustomerReply);
 
   const values = {
     senderName: state?.values?.senderName ?? defaults.senderName,
-    replyToEmail: state?.values?.replyToEmail ?? defaults.replyToEmail,
     signature: state?.values?.signature ?? defaults.signature,
   };
   const signatureErrors = state?.fieldErrors?.signature;
@@ -83,21 +88,10 @@ export function EmailSettingsForm({ defaults, senderAddress, businessEmail, defa
             readOnly
             aria-describedby={`${id}-sender-address-help`}
           />
-          <FieldDescription id={`${id}-sender-address-help`}>{t.senderAddressHelp}</FieldDescription>
+          <FieldDescription id={`${id}-sender-address-help`}>
+            {t.senderAddressHelp} {t.repliesNote}
+          </FieldDescription>
         </Field>
-
-        <TextField
-          key={`reply-to-${values.replyToEmail}`}
-          name="replyToEmail"
-          label={t.replyTo}
-          type="email"
-          autoComplete="email"
-          required={false}
-          placeholder={businessEmail}
-          description={t.replyToHelp(businessEmail)}
-          defaultValue={values.replyToEmail}
-          errors={state?.fieldErrors?.replyToEmail}
-        />
 
         <Field data-invalid={!!signatureErrors?.length}>
           <FieldLabel htmlFor={`${id}-signature`}>{t.signature}</FieldLabel>
@@ -120,20 +114,40 @@ export function EmailSettingsForm({ defaults, senderAddress, businessEmail, defa
           ) : null}
         </Field>
 
-        <Field orientation="horizontal">
-          <Switch
-            id={`${id}-bcc`}
-            checked={bcc}
-            onCheckedChange={setBcc}
-            aria-describedby={`${id}-bcc-help`}
-          />
-          <FieldContent>
-            <FieldLabel htmlFor={`${id}-bcc`}>{t.bcc}</FieldLabel>
-            <FieldDescription id={`${id}-bcc-help`}>{t.bccHelp(businessEmail)}</FieldDescription>
-          </FieldContent>
-          <input type="hidden" name="bccReplies" value={bcc ? "on" : "off"} />
-        </Field>
+        <ToggleField
+          id={`${id}-bcc`}
+          name="bccReplies"
+          label={t.bcc}
+          help={t.bccHelp(businessEmail)}
+          checked={bcc}
+          onCheckedChange={setBcc}
+        />
       </FieldGroup>
+
+      <FieldSeparator />
+
+      {/* PRD NOT-2, NOT-4: both notification emails go to the business email. */}
+      <FieldSet>
+        <FieldLegend>{t.notifications}</FieldLegend>
+        <FieldGroup>
+          <ToggleField
+            id={`${id}-notify-new`}
+            name="notifyNewInquiry"
+            label={t.notifyNewInquiry}
+            help={t.notifyHelp(businessEmail)}
+            checked={notifyNewInquiry}
+            onCheckedChange={setNotifyNewInquiry}
+          />
+          <ToggleField
+            id={`${id}-notify-reply`}
+            name="notifyCustomerReply"
+            label={t.notifyCustomerReply}
+            help={t.notifyHelp(businessEmail)}
+            checked={notifyCustomerReply}
+            onCheckedChange={setNotifyCustomerReply}
+          />
+        </FieldGroup>
+      </FieldSet>
 
       <div>
         <SubmitButton pending={pending} fullWidth={false}>
@@ -141,5 +155,33 @@ export function EmailSettingsForm({ defaults, senderAddress, businessEmail, defa
         </SubmitButton>
       </div>
     </form>
+  );
+}
+
+// A labelled switch whose value is posted through a hidden "on" / "off" input.
+function ToggleField({
+  id,
+  name,
+  label,
+  help,
+  checked,
+  onCheckedChange,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  help: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <Field orientation="horizontal">
+      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} aria-describedby={`${id}-help`} />
+      <FieldContent>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <FieldDescription id={`${id}-help`}>{help}</FieldDescription>
+      </FieldContent>
+      <input type="hidden" name={name} value={checked ? "on" : "off"} />
+    </Field>
   );
 }

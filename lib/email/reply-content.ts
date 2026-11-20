@@ -67,6 +67,62 @@ export function buildReplyText(parts: ReplyParts): string {
   return sections.join("\n\n");
 }
 
+/** What a reply quotes below the signature: who wrote it, when (ISO time) and the text. */
+export type QuoteSource = { name: string; at: string; text: string };
+
+export type CustomerReplyForQuote = {
+  fromName: string | null;
+  receivedAt: string | null;
+  createdAt: string;
+  content: string;
+};
+
+/**
+ * The message a reply quotes (PRD REP-6): the customer's latest reply that has text, or the
+ * original inquiry when they have not replied yet (or only sent attachments). A reply's author is
+ * the name in its From header, else the customer's name.
+ */
+export function quoteSource(
+  inquiry: { customerName: string; createdAt: string; message: string },
+  customerReplies: readonly CustomerReplyForQuote[],
+): QuoteSource {
+  const at = (reply: CustomerReplyForQuote) => new Date(reply.receivedAt ?? reply.createdAt).getTime();
+  const latest = customerReplies
+    .filter((reply) => reply.content.trim())
+    .reduce<CustomerReplyForQuote | null>((best, reply) => (!best || at(reply) >= at(best) ? reply : best), null);
+
+  if (!latest) return { name: inquiry.customerName, at: inquiry.createdAt, text: inquiry.message };
+  return {
+    name: latest.fromName?.trim() || inquiry.customerName,
+    at: latest.receivedAt ?? latest.createdAt,
+    text: latest.content,
+  };
+}
+
+/** How many of the latest Message-IDs `References` keeps after the conversation's first one. */
+export const MAX_REFERENCES = 10;
+
+/** A single `<…>` Message-ID with nothing that could break a header (no spaces or line breaks). */
+const MESSAGE_ID = /^<[^<>\s]+>$/;
+
+export type ThreadHeaders = { inReplyTo: string; references: string };
+
+/**
+ * Threading headers for a follow-up, so it lands in the same thread in the customer's mail client
+ * (PRD REP-6a, Tech.md §9.2). `ids` are the Message-IDs of the conversation's earlier sent replies
+ * and customer replies, oldest first. `In-Reply-To` is the latest one; `References` is the first
+ * one plus the latest 10, so a long thread keeps its root without the header growing forever.
+ * Returns null when there is nothing to refer to (the first reply). Malformed ids are skipped.
+ */
+export function threadHeaders(ids: readonly string[]): ThreadHeaders | null {
+  const clean = [...new Set(ids.map((id) => id.trim()).filter((id) => MESSAGE_ID.test(id)))];
+  if (clean.length === 0) return null;
+
+  const latest = clean.slice(-MAX_REFERENCES);
+  const references = latest[0] === clean[0] ? latest : [clean[0], ...latest];
+  return { inReplyTo: clean[clean.length - 1], references: references.join(" ") };
+}
+
 /** The public URL of a business logo, for the email header (the bucket is public, DB.md §10). */
 export function businessLogoUrl(logoPath: string | null, supabaseUrl: string | undefined) {
   if (!logoPath || !supabaseUrl) return null;

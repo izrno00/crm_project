@@ -6,7 +6,7 @@ const ID = "3f8a2c1e-0d4b-4c57-9a61-2b7e5d9c1a10";
 describe("inquiryHref", () => {
   it("has no back param for the default list view", () => {
     expect(inquiryHref(ID)).toBe(`/inquiries/${ID}`);
-    expect(inquiryHref(ID, { status: "all", q: "", sort: "desc", page: 1 })).toBe(`/inquiries/${ID}`);
+    expect(inquiryHref(ID, { status: "all", q: "", sort: "activity", page: 1 })).toBe(`/inquiries/${ID}`);
   });
 
   it("remembers the list view in the back param", () => {

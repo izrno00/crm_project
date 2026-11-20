@@ -5,7 +5,7 @@
 | Database | Supabase Postgres (dev project `zbpimhaqjuabdzjruxjd`; prod project created before launch) |
 | Schemas used | `public` (exposed through the Supabase Data API), `private` (internal helpers, not exposed), `auth` and `storage` (managed by Supabase) |
 | Related | [PRD.md](PRD.md) (product requirements), [Tech.md](Tech.md) (architecture) |
-| Status | Migrated to the dev project on 2026-11-07 (8 migrations in `supabase/migrations/`). Prod not created yet |
+| Status | Migrated to the dev project on 2026-11-07 (9 migrations in `supabase/migrations/`). Migrations 10–12 (ongoing conversations, agreed 2026-11-20) were applied on 2026-11-20 in Phases 10 and 11 (§12). Prod not created yet |
 
 This document is the source of truth for the schema. Migrations in `supabase/migrations/` implement it. If the two ever differ, update this document in the same change.
 
@@ -16,11 +16,9 @@ This document is the source of truth for the schema. Migrations in `supabase/mig
 1. **Tenant key on every tenant table.** Every table holding business data has a `business_id` column, even when it could be derived through a parent. This keeps access rules simple and fast.
 2. **Row Level Security (RLS) everywhere.** RLS is enabled on every table in `public`. Access is granted only by explicit policies. The `anon` role gets nothing; the website intake goes through the server.
 3. **Cross-tenant links are impossible.** Child rows reference parents with **composite foreign keys** `(id, business_id)`. For example, an inquiry cannot point at another business's customer.
-4. **Status is derived, not stored.** New, Awaiting and Answered are calculated from `created_at` and `answered_at`. No scheduled job is needed.
-5. **Writes that must stay consistent go through SQL functions.** Intake, onboarding and status actions run inside one transaction, and their timeline events are written at the same time.
+4. **Status is derived, not stored.** New, Awaiting and Answered are calculated from `last_customer_message_at` and `answered_at`. No scheduled job is needed.
+5. **Writes that must stay consistent go through SQL functions and triggers.** Intake, onboarding and status actions run inside one transaction, and their timeline events are written at the same time. Message triggers keep the inquiry's answered state, activity time, message count, read state and events in step with its messages.
 6. **Ready for later.**
-   - Messages already have a direction (outbound/inbound) and threading columns.
-   - Inquiries have a `reply_token`.
    - Memberships have roles.
    - Businesses have a `pending` status.
 7. **Conventions.**
@@ -49,6 +47,8 @@ erDiagram
     CUSTOMERS ||--o{ MESSAGES : "addressed to / from"
     INQUIRIES ||--o{ INQUIRY_EVENTS : "has"
     MESSAGES |o--o{ INQUIRY_EVENTS : "referenced by"
+    INQUIRIES |o--o{ INBOUND_EMAILS : "matched to"
+    MESSAGES |o--o| INBOUND_EMAILS : "imported as"
 
     BUSINESSES {
         uuid id PK
@@ -76,6 +76,16 @@ erDiagram
         timestamptz answered_at
         timestamptz read_at
         timestamptz archived_at
+        timestamptz last_customer_message_at
+        timestamptz last_activity_at
+        text reply_token UK
+    }
+    INBOUND_EMAILS {
+        uuid id PK
+        text provider_email_id UK
+        uuid inquiry_id FK
+        uuid message_id FK
+        text outcome
     }
     MESSAGES {
         uuid id PK
@@ -96,12 +106,14 @@ erDiagram
 ### Delete behaviour (cascades)
 | When this is deleted | These are deleted too | These are kept (link set to null) |
 |---|---|---|
-| business | memberships, inquiry_sources, customers, inquiries, messages, inquiry_events | — |
+| business | memberships, inquiry_sources, customers, inquiries, messages, inquiry_events, inbound_emails | — |
 | auth user | profile, platform_admins row, memberships | `messages.sent_by`, `inquiry_events.actor_id` |
-| customer | all their inquiries, messages and events | — |
-| inquiry | its messages and events | — |
+| customer | all their inquiries, messages (both directions), events and matched inbound_emails | — |
+| inquiry | its messages, events and matched inbound_emails | — |
 | inquiry source | — | `inquiries.source_id` |
-| message | events referencing it | — |
+| message | events and the inbound_emails row referencing it | — |
+
+`inbound_emails` rows that matched no inquiry (`unmatched`) have no inquiry to cascade from. They are deleted by the inbound pipeline after 30 days, together with `ignored` rows (§5.11, PRD PRIV-6).
 
 Referential cascades are not subject to RLS. Deleting a customer as an owner removes all their data in one statement.
 
@@ -123,9 +135,9 @@ Referential cascades are not subject to RLS. Deleting a customer as an owner rem
 |---|---|---|
 | `business_status` | `pending`, `active`, `suspended` | `pending` is reserved for future self-registration |
 | `membership_role` | `owner`, `member` | MVP uses only `owner` |
-| `message_direction` | `outbound`, `inbound` | MVP writes only `outbound` |
-| `message_status` | `sending`, `sent`, `failed`, `received` | `received` is for future inbound messages |
-| `inquiry_event_type` | `received`, `reply_sent`, `reply_failed`, `marked_answered`, `marked_unanswered`, `archived`, `restored` | Feeds the timeline and the dashboard activity feed |
+| `message_direction` | `outbound`, `inbound` | `outbound` = the owner's replies; `inbound` = imported customer replies (Phase 11) |
+| `message_status` | `sending`, `sent`, `failed`, `received` | `received` is used by every inbound message |
+| `inquiry_event_type` | `received`, `reply_sent`, `reply_failed`, `marked_answered`, `marked_unanswered`, `archived`, `restored`, `customer_replied` | Feeds the timeline and the dashboard activity feed. `customer_replied` is added by migration 11 on its own, because Postgres cannot use a new enum value in the transaction that adds it |
 
 The derived inquiry status (`new`, `awaiting`, `answered`) is **not** an enum column. It is computed in `inquiries_view` (§6).
 
@@ -141,17 +153,18 @@ One row per business on the platform.
 | `id` | uuid | no | `gen_random_uuid()` | PK |
 | `name` | text | no | | 1–200 chars |
 | `slug` | text | no | | Unique. Lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`). Used in the default sender address |
-| `email` | citext | no | | Business email: new-inquiry notifications, BCC copies, default reply-to |
+| `email` | citext | no | | Business email: notifications, BCC copies. Emails from this address to a reply address are not imported (PRD IN-4) |
 | `website` | text | yes | | Public website URL (informational) |
 | `logo_path` | text | yes | | Object path in the `business-logos` storage bucket |
 | `timezone` | text | no | `'UTC'` | IANA name (e.g. `Europe/Berlin`). The app validates it against `Intl.supportedValuesOf('timeZone')` |
 | `status` | business_status | no | `'active'` | `suspended` blocks owner access and intake |
-| `notify_new_inquiry` | boolean | no | `true` | Email the business on each new inquiry |
+| `notify_new_inquiry` | boolean | no | `true` | Email the business on each new inquiry. Toggle on the Email tab (PRD NOT-2) |
+| `notify_customer_reply` | boolean | no | `true` | Email the business when a customer replies (PRD NOT-4). Added by migration 12 |
 | `bcc_replies` | boolean | no | `false` | BCC the business email on every reply |
 | `signature` | text | yes | | Plain text, max 1000 chars. `null` = default (owner name + business name) |
 | `sender_name` | text | no | | The "From" display name. Defaults to `name` at creation |
 | `sender_email` | citext | no | | The "From" address, e.g. `acme@mail.<platform-domain>`. **Admin only** |
-| `reply_to_email` | citext | yes | | `null` = use `email` |
+| `reply_to_email` | citext | yes | | **Fallback only, no longer editable in the app** (2026-11-20). Replies use the inquiry's reply address (`reply+{reply_token}@{INBOUND_EMAIL_DOMAIN}`); this column (or `email` when null) is the Reply-To only when no inbound domain is configured. Also treated as the business's own address by the inbound pipeline |
 | `custom_sending_domain` | text | yes | | A domain verified in Resend for this business. **Admin only**, for reference |
 | `created_at` | timestamptz | no | `now()` | |
 | `updated_at` | timestamptz | no | `now()` | Trigger-maintained |
@@ -208,7 +221,7 @@ A connected website or form. Only the admin manages these; owners can read them.
 Constraints: `unique (public_key)`, `unique (id, business_id)` (target for composite FKs), and `check (public_key ~ '^pk_[0-9a-f]{40}$')`.
 
 ### 5.6 `customers`
-One row per distinct email per business. This is the groundwork for invoicing and inbound sync.
+One row per distinct email per business. Inquiries, replies in both directions and (later) invoices hang off it.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -234,11 +247,15 @@ One row per form submission.
 | `customer_email` | citext | no | | Snapshot as submitted, max 254 chars |
 | `subject` | text | no | | 1–200 chars; the inquiry title |
 | `message` | text | no | | 1–5000 chars |
-| `answered_at` | timestamptz | yes | | Set by the first successfully sent reply, or by a manual mark |
-| `answered_manually` | boolean | no | `false` | `true` when set by "Mark as answered" |
-| `read_at` | timestamptz | yes | | `null` = unread |
-| `archived_at` | timestamptz | yes | | `null` = not archived |
-| `reply_token` | text | no | `encode(extensions.gen_random_bytes(16), 'hex')` | Unique. For future inbound routing (`reply+<token>@…`) |
+| `answered_at` | timestamptz | yes | | Set by a sent reply that answers the customer's latest message, or by a manual mark. Cleared when a newer customer reply arrives (§7.4) |
+| `answered_manually` | boolean | no | `false` | `true` when set by "Mark as answered". Cleared together with `answered_at` |
+| `read_at` | timestamptz | yes | | `null` = unread. A customer reply sets it back to `null` |
+| `seen_until` | timestamptz | yes | | When the owner last had the inquiry open before it became unread again: the old `read_at`, copied by a trigger (§7.4). Customer replies received after it get the "New" marker. `null` = never read. Migration 12 |
+| `archived_at` | timestamptz | yes | | `null` = not archived. A customer reply clears it (auto-restore) |
+| `last_customer_message_at` | timestamptz | no | `now()` | The customer's latest message: `created_at` until they reply, then their latest reply's `received_at`. **The status clock** (§6). Migration 12, backfilled with `created_at` |
+| `last_activity_at` | timestamptz | no | `now()` | The latest sent reply or customer reply, else `created_at`. Status changes do not move it. Sorts the list. Migration 10, backfilled with `greatest(created_at, max sent_at)` |
+| `message_count` | integer | no | `0` | Sent outbound replies + inbound customer replies. Failed, sending and unknown replies are not counted; a retried reply is counted once it is sent. The list shows `message_count + 1` (the original inquiry included). Migration 10, backfilled with the same rule |
+| `reply_token` | text | no | `encode(extensions.gen_random_bytes(16), 'hex')` | Unique, 32 hex chars. The inquiry's reply address is `reply+{reply_token}@{INBOUND_EMAIL_DOMAIN}`. Never sent to the browser |
 | `ip_hash` | text | yes | | SHA-256 of salt + visitor IP. Never the raw IP |
 | `origin` | text | yes | | The `Origin` the request came from |
 | `user_agent` | text | yes | | Truncated to 500 chars |
@@ -251,8 +268,10 @@ Constraints:
 - length checks as above
 - `check (not answered_manually or answered_at is not null)`
 
+Owners can update only `read_at` (§8.3). `seen_until`, `last_customer_message_at`, `last_activity_at` and `message_count` are written by triggers only.
+
 ### 5.8 `messages`
-The communication history. MVP rows are all outbound. The structure already supports inbound replies.
+The conversation. Outbound rows are the owner's replies (written by the reply action). Inbound rows are imported customer replies (written by the inbound pipeline, Phase 11).
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -262,32 +281,35 @@ The communication history. MVP rows are all outbound. The structure already supp
 | `customer_id` | uuid | no | | Composite FK `(customer_id, business_id)` → `customers(id, business_id)` on delete cascade |
 | `direction` | message_direction | no | `'outbound'` | |
 | `status` | message_status | no | | See the check constraint below |
-| `from_name` | text | yes | | Snapshot of the sender name |
-| `from_email` | citext | no | | Snapshot of the sender address |
-| `to_email` | citext | no | | Recipient (outbound: the customer) |
-| `reply_to_email` | citext | yes | | Snapshot |
+| `from_name` | text | yes | | Outbound: snapshot of the sender name. Inbound: the display name in the email's From |
+| `from_email` | citext | no | | Outbound: snapshot of the sender address. Inbound: the sender's address (may differ from the customer's, PRD IN-3) |
+| `to_email` | citext | no | | Outbound: the customer. Inbound: the reply address it was sent to |
+| `reply_to_email` | citext | yes | | Outbound snapshot (the inquiry's reply address). Null for inbound |
 | `bcc_email` | citext | yes | | Set when BCC was applied |
 | `subject` | text | no | | e.g. `Re: <inquiry subject>` |
-| `content` | text | no | | What the owner wrote (shown in the timeline), 1–10000 chars |
-| `body_text` | text | no | | The full plain-text email as sent (content + signature + quoted original) |
-| `body_html` | text | yes | | The full HTML email as sent |
+| `content` | text | no | | Outbound: what the owner wrote, 1–10,000 chars. Inbound: the customer's new text with the quoted part removed, 0–20,000 chars (empty when the email had only attachments) |
+| `body_text` | text | no | | Outbound: the full plain-text email as sent (content + signature + quote). Inbound: the full email as plain text, max 200,000 chars |
+| `body_html` | text | yes | | Outbound: the full HTML email as sent. **Always null for inbound** (customer HTML is never stored or rendered) |
+| `attachment_names` | text[] | no | `'{}'` | Inbound: filenames of attachments that were not imported. Migration 12 |
+| `is_truncated` | boolean | no | `false` | Inbound: `content` or `body_text` was cut to its limit (PRD IN-9). Migration 12 |
 | `provider` | text | no | `'resend'` | |
-| `provider_message_id` | text | yes | | Resend email id after acceptance |
-| `rfc_message_id` | text | no | | Unique. `<{id}@{sending domain}>`, the email `Message-ID` |
-| `in_reply_to` | text | yes | | `Message-ID` this email replies to |
-| `references_header` | text | yes | | Space-separated `References` chain (`references` is a reserved word) |
+| `provider_message_id` | text | yes | | Outbound: Resend email id after acceptance. Inbound: Resend's received-email id |
+| `rfc_message_id` | text | no | | Unique. Outbound: `<{id}@{sending domain}>`. Inbound: the email's own `Message-ID`, or `<inbound-{uuid}@flowdesk.invalid>` when it has none. A second import of the same email hits this constraint |
+| `in_reply_to` | text | yes | | `Message-ID` this email replies to. Outbound follow-ups: the latest earlier message of the conversation |
+| `references_header` | text | yes | | Space-separated `References` chain (`references` is a reserved word). Outbound follow-ups: the first earlier `Message-ID` plus the last 10 |
 | `error_message` | text | yes | | The last provider error, for failed sends |
 | `attempt_count` | integer | no | `0` | Incremented on each send attempt |
 | `last_attempt_at` | timestamptz | yes | | |
 | `sent_by` | uuid | yes | | FK → `auth.users(id)` on delete set null |
 | `sent_at` | timestamptz | yes | | When the provider accepted it |
-| `received_at` | timestamptz | yes | | Future inbound |
-| `created_at` | timestamptz | no | `now()` | |
+| `received_at` | timestamptz | yes | | Inbound: when Resend received the email |
+| `created_at` | timestamptz | no | `now()` | Outbound: when the owner sent it from the composer. Decides whether a sent reply answers the customer's latest message (§7.4) |
 | `updated_at` | timestamptz | no | `now()` | |
 
 Constraints:
 - `unique (rfc_message_id)`
-- One reply per inquiry (MVP): the partial unique index `messages_one_outbound_per_inquiry` on `(inquiry_id) where direction = 'outbound'` (§9, PRD REP-11)
+- Any number of replies per inquiry (migration 10 dropped `messages_one_outbound_per_inquiry`). A double submit still cannot send twice, because the composer's message id is the primary key
+- `messages_content_by_direction`: `check ((direction = 'outbound' and char_length(content) between 1 and 10000) or (direction = 'inbound' and char_length(content) <= 20000))` (migration 12). It replaces `messages_content_length` (`between 1 and 10000` for all rows), which migration 12b drops
 - `check ((direction = 'outbound' and status in ('sending','sent','failed')) or (direction = 'inbound' and status = 'received'))`
 - `check (status <> 'sent' or sent_at is not null)`
 
@@ -300,8 +322,8 @@ An append-only log for the inquiry timeline and the dashboard activity feed.
 | `business_id` | uuid | no | | FK → `businesses(id)` on delete cascade |
 | `inquiry_id` | uuid | no | | Composite FK `(inquiry_id, business_id)` → `inquiries(id, business_id)` on delete cascade |
 | `type` | inquiry_event_type | no | | |
-| `actor_id` | uuid | yes | | FK → `auth.users(id)` on delete set null. `null` = system/visitor |
-| `message_id` | uuid | yes | | FK → `messages(id)` on delete cascade, for `reply_sent` and `reply_failed` |
+| `actor_id` | uuid | yes | | FK → `auth.users(id)` on delete set null. `null` = system, visitor or customer. A `restored` event with a null actor is the automatic restore by a customer reply |
+| `message_id` | uuid | yes | | FK → `messages(id)` on delete cascade, for `reply_sent`, `reply_failed` and `customer_replied` |
 | `created_at` | timestamptz | no | `now()` | |
 
 ### 5.10 `rate_limits`
@@ -315,6 +337,32 @@ A fixed-window counter for the public intake. It is accessed only by the service
 
 PK: `(key, window_start)`. `check_rate_limit` deletes rows older than 1 day as it runs.
 
+### 5.11 `inbound_emails`
+Every email Resend delivered to the inbound webhook, with what happened to it (migration 12). It makes webhook retries idempotent and keeps a short audit trail. **Service role only**: RLS is enabled with no policies, and every privilege is revoked from `anon` and `authenticated`.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | no | `gen_random_uuid()` | PK |
+| `provider` | text | no | `'resend'` | |
+| `provider_email_id` | text | no | | Unique. Resend's `email_id`; dev simulations use `sim_<uuid>` |
+| `business_id` | uuid | yes | | FK → `businesses(id)` on delete cascade. Set once matched |
+| `inquiry_id` | uuid | yes | | Composite FK `(inquiry_id, business_id)` → `inquiries(id, business_id)` on delete cascade. Set once matched |
+| `message_id` | uuid | yes | | FK → `messages(id)` on delete cascade. Set when imported |
+| `outcome` | text | no | `'pending'` | `pending`, `imported`, `unmatched`, `ignored` or `failed` |
+| `reason` | text | yes | | A code: `no_match`, `auto_reply`, `from_business`, `fetch_failed`, `already_imported` |
+| `from_email` | citext | yes | | The sender's address |
+| `subject` | text | yes | | |
+| `received_at` | timestamptz | yes | | Resend's receive time |
+| `payload` | jsonb | no | | The webhook event's `data` (metadata only: addresses, subject, attachment metadata) |
+| `content` | jsonb | yes | | The fetched text and headers. Kept **only** for `unmatched` and `ignored` rows; `null` for imported rows, whose text lives in `messages` |
+| `processed_at` | timestamptz | yes | | When a final outcome was stored |
+| `created_at` | timestamptz | no | `now()` | |
+| `updated_at` | timestamptz | no | `now()` | Trigger-maintained |
+
+Constraints: `unique (provider_email_id)`, `check (outcome in ('pending','imported','unmatched','ignored','failed'))`.
+
+Retention: rows that end `unmatched` or `ignored` are deleted after 30 days by the inbound pipeline (Tech.md §10.3). Other rows live as long as their inquiry (cascade).
+
 ---
 
 ## 6. View: `inquiries_view`
@@ -327,9 +375,9 @@ with (security_invoker = true) as
 select
   i.*,
   case
-    when i.answered_at is not null                       then 'answered'
-    when i.created_at > now() - interval '48 hours'      then 'new'
-    else                                                      'awaiting'
+    when i.answered_at is not null                                 then 'answered'
+    when i.last_customer_message_at > now() - interval '48 hours'  then 'new'
+    else                                                                'awaiting'
   end                                   as status,
   (i.read_at is null)                   as is_unread,
   (i.archived_at is not null)           as is_archived
@@ -338,11 +386,15 @@ from public.inquiries i;
 
 | Status | Rule |
 |---|---|
-| `new` | `answered_at is null and created_at > now() - interval '48 hours'` |
-| `awaiting` | `answered_at is null and created_at <= now() - interval '48 hours'` |
+| `new` | `answered_at is null and last_customer_message_at > now() - interval '48 hours'` |
+| `awaiting` | `answered_at is null and last_customer_message_at <= now() - interval '48 hours'` |
 | `answered` | `answered_at is not null` |
 
-For list filters, query the view but **filter on the base columns** (`answered_at`, `created_at`, `archived_at`) so indexes are used. The `status` column is for display.
+Before migration 12 the clock column is `created_at`. Until a customer replies, `last_customer_message_at = created_at`, so the rule is unchanged for inquiries without customer replies.
+
+**Changing the view.** Postgres expanded `i.*` into a fixed column list when the view was created, so new `inquiries` columns do not appear by themselves. Since migration 10 the view lists its columns explicitly, and new columns are **appended at the end** (after `is_archived`). That lets `create or replace view` change it in place: no `drop`, and the view keeps its grants (`anon`: nothing; `authenticated`: select only). Current column order: the 19 original `inquiries` columns, then `status`, `is_unread`, `is_archived`, then `last_activity_at`, `message_count` (migration 10). Migration 12 appends `last_customer_message_at` and `seen_until` the same way. (Dropping and recreating it would also work, but Supabase's default privileges would then grant everything on the new view, so the grants would have to be revoked again.)
+
+For list filters, query the view but **filter on the base columns** (`answered_at`, `last_customer_message_at`, `archived_at`) so indexes are used. The `status` column is for display.
 
 ---
 
@@ -450,10 +502,10 @@ grant  execute on function public.submit_inquiry to service_role;
 
 | Function | Security | Behaviour |
 |---|---|---|
-| `get_dashboard_stats(p_business_id uuid)` | invoker | Returns one row: `total`, `new`, `awaiting`, `answered`, `unread`. Counts **non-archived** inquiries only. RLS limits rows to the caller's business |
-| `get_inquiry_activity(p_business_id uuid, p_days integer default 30)` | invoker | Returns `(day date, inquiries bigint)` for each of the last `p_days` days in the **business timezone**. Days with no inquiries return 0. Non-archived only |
-| `mark_inquiry_answered(p_inquiry_id uuid)` | definer + membership check | If `answered_at is null`: sets `answered_at = now()` and `answered_manually = true`, then inserts a `marked_answered` event (actor = caller). Returns `boolean` (changed) |
-| `mark_inquiry_unanswered(p_inquiry_id uuid)` | definer + membership check | Only if `answered_manually` is true **and** no message with `status = 'sent'` exists: clears `answered_at` and `answered_manually`, then inserts a `marked_unanswered` event. Returns `boolean` |
+| `get_dashboard_stats(p_business_id uuid)` | invoker | Returns one row: `total`, `new`, `awaiting`, `answered`, `unread`. Counts **non-archived** inquiries only. New and Awaiting use `last_customer_message_at` (migration 12; `created_at` before). RLS limits rows to the caller's business |
+| `get_inquiry_activity(p_business_id uuid, p_days integer default 30)` | invoker | Returns `(day date, inquiries bigint)` for each of the last `p_days` days in the **business timezone**. Days with no inquiries return 0. Non-archived only. Counts inquiries **received** (by `created_at`); customer replies are not counted |
+| `mark_inquiry_answered(p_inquiry_id uuid)` | definer + membership check | If `answered_at is null`: sets `answered_at = now()` and `answered_manually = true`, then inserts a `marked_answered` event (actor = caller). Works after a customer reply too. Returns `boolean` (changed) |
+| `mark_inquiry_unanswered(p_inquiry_id uuid)` | definer + membership check | Only if `answered_manually` is true **and** no **answering reply** exists: no outbound message with `status = 'sent'` and `created_at >= last_customer_message_at` (migration 12; before it, no sent message at all). Clears `answered_at` and `answered_manually`, then inserts a `marked_unanswered` event. Returns `boolean` |
 | `set_inquiry_archived(p_inquiry_id uuid, p_archived boolean)` | definer + membership check | Sets or clears `archived_at` and inserts an `archived` or `restored` event. Returns `boolean` |
 
 The definer functions start with this guard, then use `v_business_id` in their update:
@@ -473,8 +525,8 @@ language sql stable security invoker set search_path = ''
 as $$
   select
     count(*),
-    count(*) filter (where answered_at is null and created_at >  now() - interval '48 hours'),
-    count(*) filter (where answered_at is null and created_at <= now() - interval '48 hours'),
+    count(*) filter (where answered_at is null and last_customer_message_at >  now() - interval '48 hours'),
+    count(*) filter (where answered_at is null and last_customer_message_at <= now() - interval '48 hours'),
     count(*) filter (where answered_at is not null),
     count(*) filter (where read_at is null)
   from public.inquiries
@@ -491,13 +543,47 @@ Read/unread is **not** an RPC. Owners update `inquiries.read_at` directly; a col
 |---|---|---|---|
 | `set_updated_at` | before update on `businesses`, `profiles`, `inquiry_sources`, `customers`, `inquiries`, `messages` | `private.set_updated_at()` | `new.updated_at = now()` |
 | `on_auth_user_created` | after insert on `auth.users` | `private.handle_new_user()` (definer) | Inserts `profiles (id, full_name)` from `raw_user_meta_data->>'full_name'` |
-| `on_message_status` | after insert or update of `status` on `messages` | `private.handle_message_status()` (definer) | See below |
+| `set_updated_at` | before update on `inbound_emails` | `private.set_updated_at()` | Migration 12 |
+| `on_message_status` | after insert or update of `status` on `messages` | `private.handle_message_status()` (definer) | Outbound replies. See below |
+| `on_inbound_message` | after insert on `messages`, `when (new.direction = 'inbound')` | `private.handle_inbound_message()` (definer) | Customer replies (migration 12). See below |
+| `set_seen_until` | before update of `read_at` on `inquiries` | `private.set_seen_until()` | Migration 12. See below |
 
-`handle_message_status` runs only for outbound messages whose status changed:
-- **`sent`:** sets `answered_at = coalesce(answered_at, new.sent_at)` on the inquiry, then inserts a `reply_sent` event (`actor_id = new.sent_by`, `message_id = new.id`).
-- **`failed`:** inserts a `reply_failed` event with `message_id`.
+These keep the answered state, activity time, message count, read state and timeline correct no matter which code path writes a message.
 
-This keeps "Answered" and the timeline correct no matter which code path updates a message.
+**`handle_message_status`** runs only for outbound messages whose status changed.
+- **`sent`** (a final status: Retry starts only from `failed` or a stale `sending`, so this runs once per reply), in one update of the inquiry:
+  - `last_activity_at = greatest(last_activity_at, new.sent_at)` (migration 10)
+  - `message_count = message_count + 1` (migration 10)
+  - `answered_at = new.sent_at` only when `answered_at is null` **and** `new.created_at >= last_customer_message_at` (the second condition from migration 12). An older failed reply that is retried after the customer replied is sent, but does not answer the newer reply (PRD REP-10)
+  - then a `reply_sent` event (`actor_id = new.sent_by`, `message_id = new.id`)
+- **`failed`:** a `reply_failed` event with `message_id`. Nothing else changes.
+
+```sql
+-- migration 12 version
+if new.status = 'sent' then
+  update public.inquiries i
+     set answered_at = case
+           when i.answered_at is null and new.created_at >= i.last_customer_message_at
+             then new.sent_at
+           else i.answered_at
+         end,
+         last_activity_at = greatest(i.last_activity_at, new.sent_at),
+         message_count    = i.message_count + 1
+   where i.id = new.inquiry_id
+     and i.business_id = new.business_id;
+  -- reply_sent event as before
+```
+
+**`handle_inbound_message`** runs once per imported customer reply. In one update of the inquiry:
+- `message_count = message_count + 1`
+- `last_customer_message_at = greatest(last_customer_message_at, new.received_at)`
+- `last_activity_at = greatest(last_activity_at, new.received_at)`
+- **reopen**, unless the reply is older than the latest answer: `answered_at = case when answered_at >= new.received_at then answered_at else null end`, and `answered_manually` the same way (`false` when reopened)
+- `read_at = null` (PRD IN-8)
+- `archived_at = null`. When the inquiry was archived, it also inserts a `restored` event with `actor_id = null` (automatic restore)
+- then a `customer_replied` event (`actor_id = null`, `message_id = new.id`)
+
+**`set_seen_until`** keeps the "New" marker's reference point. When `old.read_at is not null and new.read_at is null`, it sets `new.seen_until := old.read_at`. That covers both a customer reply and a manual "Mark as unread". Column grants check only the `SET` list of the statement, so owners still update only `read_at` while the trigger writes `seen_until`.
 
 ---
 
@@ -508,7 +594,7 @@ This keeps "Answered" and the timeline correct no matter which code path updates
 |---|---|---|
 | `anon` | Not signed in | **None** on any table (all privileges revoked) |
 | `authenticated` | Signed-in owners (and admins) | Only through the policies below |
-| `service_role` | Server code using `SUPABASE_SECRET_KEY` | Bypasses RLS. Used only by the intake API, the admin area and message writes (see Tech.md §5) |
+| `service_role` | Server code using `SUPABASE_SECRET_KEY` | Bypasses RLS. Used only by the intake API, the admin area, message writes, notifications and the inbound pipeline (see Tech.md §5) |
 
 Platform admins have **no** policies on inquiries, customers, messages or events (PRD ADM-7). The admin area uses the service role for configuration tables only.
 
@@ -527,6 +613,9 @@ Platform admins have **no** policies on inquiries, customers, messages or events
 | `messages` | Active | — (server writes) | — | — (via cascade) |
 | `inquiry_events` | Active | — (functions/triggers) | — | — (via cascade) |
 | `rate_limits` | — | — | — | — |
+| `inbound_emails` | — | — | — | — |
+
+`rate_limits` and `inbound_emails` have RLS enabled with **no policies**: only the service role uses them.
 
 Example:
 ```sql
@@ -563,12 +652,19 @@ grant update (name, email, website, logo_path, timezone, notify_new_inquiry,
 grant update (full_name) on public.profiles  to authenticated;
 grant update (read_at)   on public.inquiries to authenticated;
 grant delete on public.inquiries, public.customers to authenticated;
+
+-- migration 12
+grant update (notify_customer_reply) on public.businesses to authenticated;
+revoke all on public.inbound_emails from anon, authenticated;
 ```
+
+The `reply_to_email` grant stays (harmless), but the app no longer writes it.
 
 Owners therefore **cannot** change these through the API:
 - `businesses`: `slug`, `status`, `sender_email`, `custom_sending_domain`
-- `inquiries`: any field except `read_at`
+- `inquiries`: any field except `read_at` (so not `seen_until`, `last_customer_message_at`, `last_activity_at` or `message_count`)
 - any row in `messages`, `inquiry_events`, `inquiry_sources`, `memberships` or `platform_admins`
+- `inbound_emails` at all (not even select)
 
 ---
 
@@ -579,17 +675,22 @@ Owners therefore **cannot** change these through the API:
 | `memberships` | `unique (business_id, user_id)`; `(user_id)` | RLS helper lookups |
 | `inquiry_sources` | `unique (public_key)`; `(business_id)` | Intake lookup; FK |
 | `customers` | `unique (business_id, email)` | Upsert at intake; FK |
-| `inquiries` | `(business_id, created_at desc)` | List and sort, chart |
-| `inquiries` | `(business_id, created_at) where answered_at is null and archived_at is null` | New / Awaiting / Needs attention |
+| `inquiries` | `(business_id, created_at desc)` | Sort by received, chart, recent inquiries |
+| `inquiries` | `inquiries_last_activity_idx`: `(business_id, last_activity_at desc)` | Default list sort by activity (migration 10) |
+| `inquiries` | `inquiries_waiting_idx`: `(business_id, last_customer_message_at) where answered_at is null and archived_at is null` | New / Awaiting / Needs attention (migration 12). It replaces `inquiries_unanswered_idx` (the same on `created_at`), which migration 12b drops |
 | `inquiries` | `(customer_id)`, `(source_id)` | FKs, "other inquiries from this customer" |
 | `inquiries` | `gin (search_text extensions.gin_trgm_ops)` | Search on name, email and subject |
-| `inquiries` | `unique (reply_token)` | Future inbound routing |
+| `inquiries` | `unique (reply_token)` | Inbound matching by reply address |
 | `messages` | `(inquiry_id, created_at)` | Timeline |
 | `messages` | `(business_id)`, `(customer_id)`, `(sent_by)` | FKs |
-| `messages` | `unique (rfc_message_id)`, `(provider_message_id)` | Threading, future webhooks |
-| `messages` | `messages_one_outbound_per_inquiry`: `unique (inquiry_id) where direction = 'outbound'` | One reply per inquiry (PRD REP-11, agreed 2026-11-08). Also stops a double send from two tabs. Inbound messages are not affected. Dropped when follow-ups are turned on (§13) |
+| `messages` | `unique (rfc_message_id)`, `(provider_message_id)` | Threading, inbound fallback matching, duplicate imports |
 | `inquiry_events` | `(business_id, created_at desc)` | Dashboard activity feed |
 | `inquiry_events` | `(inquiry_id, created_at)`, `(message_id)`, `(actor_id)` | Timeline; FKs |
+| `inbound_emails` | `unique (provider_email_id)` | Idempotent webhook retries |
+| `inbound_emails` | `(inquiry_id)`, `(business_id)`, `(message_id)` | FKs, cascades |
+| `inbound_emails` | `(outcome, created_at)` | 30-day pruning of `unmatched` and `ignored` rows |
+
+`messages_one_outbound_per_inquiry` (one reply per inquiry, migration 9) was dropped by migration 10 when follow-ups arrived.
 
 ---
 
@@ -623,11 +724,13 @@ and (storage.foldername(name))[1] in (select id::text from private.active_busine
 | Customers / inquiries | 12 customers and 30 inquiries per business, spread over ~42 days: 7 new (< 48 h; some unread; one with a failed reply), 8 awaiting (backdated > 48 h), 12 answered (9 by email, 3 marked answered manually), 3 archived (2 unanswered, 1 answered), 5 unread in total. One returning customer (Marko Kovač) has 3 inquiries. Demo customers use `@seed.example.com` addresses, so no real person is ever emailed |
 | Messages | Per business: 10 `sent` replies and 1 `failed` reply (to test Retry) |
 | Events | Matching `received` (30), `reply_sent` (10), `reply_failed` (1), `marked_answered` (3) and `archived` (3) events, backdated to when each happened |
+| Conversations (Phase 11) | `supabase/seed-conversations.sql`, Test Business A only, on demo inquiries whose customers have `@seed.example.com` addresses (nothing is emailed). **Insert-only**: inbound rows go through the real triggers. (1) A **reopened** conversation: an answered inquiry gets a customer reply and becomes unread and New. (2) A **long thread** of 8 messages, alternating, to test collapsing. (3) An **unusual reply** from a different address with two attachment names. (4) An **archived** inquiry that gets a customer reply and is restored automatically |
 
 Notes on the dev data:
 - `supabase/seed.sql` is re-runnable: it first deletes the demo customers (`@seed.example.com`), and the cascade removes their inquiries, messages and events. Real test submissions are kept. The first run on 2026-11-07 was applied without that `DELETE` (the tables were empty), so it was applied once.
 - Test Business A's **business email** was changed by hand (not in `seed.sql`) to the developer's own Resend account address. Until a sending domain is verified, Resend only delivers to that address, so this lets the new-inquiry notification email be received. Test Business B keeps its made-up address; its notifications are rejected by Resend and logged, which never affects the stored inquiry (PRD NOT-3).
 - For testing replies (2026-11-08), the `inquiries.customer_email` of Test Business A's 20 inquiries without a sent reply, and the `messages.to_email` of its 2 failed replies, were changed by hand (not in `seed.sql`) to the same Resend account address, so replies and Retry are delivered in Resend test mode. The `customers` rows keep their `@seed.example.com` addresses (an email is unique per business). Re-running `seed.sql` undoes this, and so does `update inquiries i set customer_email = c.email from customers c where c.id = i.customer_id` for the business's inquiries.
+- `supabase/seed-conversations.sql` was applied once to dev on 2026-11-20 with inserts only. Verifying Phase 11 with `npm run simulate:inbound` the same day added simulated customer replies to four more answered Test Business A inquiries (Maja Knežević "Emergency availability", Marko Kovač "Partnership proposal", Sara Matić "Question about opening hours", Josip Tomić "Booking a visit next week"), and left eight `inbound_emails` rows (imported, ignored and unmatched). The ignored and unmatched rows are pruned after 30 days; a re-seed removes the rest. The same block is appended to `supabase/seed.sql` for future re-seeds; the existing `DELETE` in `seed.sql` is not run as part of this feature.
 - Intake was verified end to end on 2026-11-07. It left 3 real test inquiries in Test Business A (subjects "Intake verification (JSON)", "Intake verification (HTML form)" and "Redirect probe"). They were deleted on 2026-11-08 while verifying the inquiry detail page, so Test Business A is back to the 30 seeded inquiries. Their two customers ("Intake Tester" and "Redirect Probe") remain with no inquiries; deleting an inquiry never removes its customer.
 
 Seed data is never applied to production.
@@ -647,10 +750,33 @@ Migration files are created with `supabase migration new <name>`; the CLI prefix
 7. `indexes`
 8. `storage_business_logos`: the bucket and storage policies
 9. `one_reply_per_inquiry`: the partial unique index `messages_one_outbound_per_inquiry` (Phase 6, 2026-11-08)
+10. `follow_up_replies` (Phase 10, applied 2026-11-20 as `20261120153021`):
+    - `inquiries.last_activity_at` and `inquiries.message_count` (with `check (message_count >= 0)`), with their backfills (§5.7)
+    - the new `handle_message_status` `sent` branch (activity time and count; §7.4)
+    - `inquiries_last_activity_idx`
+    - `create or replace` `inquiries_view` with the two columns appended (§6)
+
+    10b. `follow_up_replies_drop_one_reply_index` (`20261120154000`): `drop index if exists messages_one_outbound_per_inquiry`. The Supabase MCP declines destructive statements, so on dev the owner ran this drop in the SQL editor; it is therefore not in dev's migration history, and `if exists` keeps a later `db push` safe.
+11. `customer_replied_event` (Phase 11, applied 2026-11-20 as `20261120155529`): `alter type public.inquiry_event_type add value 'customer_replied'`, on its own (§4)
+12. `inbound_replies` (Phase 11, file `20261120160000`). The MCP declined it on 2026-11-20 (it backfills every inquiry and revokes privileges), so on dev the owner ran it in the SQL editor together with 12b on 2026-11-20; neither is in dev's migration history:
+    - `inquiries.last_customer_message_at` (backfill `created_at`) and `inquiries.seen_until`
+    - `messages.attachment_names`, `messages.is_truncated`, and the new `messages_content_by_direction` check
+    - `businesses.notify_customer_reply` and its column grant
+    - the `inbound_emails` table, its RLS, revokes, indexes and `set_updated_at` trigger
+    - `create or replace` `inquiries_view`: the status on `last_customer_message_at`, and the two new columns appended (§6)
+    - `get_dashboard_stats` and `mark_inquiry_unanswered` on `last_customer_message_at`
+    - the "answering reply" rule in `handle_message_status`
+    - `handle_inbound_message` + `on_inbound_message`, and `set_seen_until` + its trigger
+    - `inquiries_waiting_idx` on `last_customer_message_at`
+
+    12b. `inbound_replies_drop_replaced` (file `20261120160100`): `drop constraint if exists messages_content_length` and `drop index if exists inquiries_unanswered_idx`, the two objects migration 12 replaced under new names (a check expression cannot be altered in place, and the MCP declines drops).
+
+Migrations 10–12 are applied with the Supabase MCP (`apply_migration`). Each file is saved in `supabase/migrations/` under the version `list_migrations` reports. The MCP declines destructive statements (`drop`, `delete`, `truncate`), so keep them in their own small migration and have the owner run that one in the SQL editor (as with 10b). For the same reason the full `supabase/tests/rls.sql` (which deletes its own rolled-back test rows) is run by the owner in the SQL editor; the agent runs the delete-free checks for each new migration through the MCP.
 
 After applying migrations:
 - run the Supabase **security and performance advisors** and fix every warning
 - regenerate TypeScript types into `lib/database.types.ts`
+- extend and run `supabase/tests/rls.sql`. Migration 10: owners cannot update `last_activity_at` or `message_count`. Migration 12: owner B cannot read A's inbound messages; `authenticated` cannot select or insert `inbound_emails`; owners can update their own `notify_customer_reply` but not `last_customer_message_at` or `seen_until`
 
 ---
 
@@ -661,12 +787,10 @@ All future tables follow the same rules: a `business_id` column, composite FKs a
 | Feature | Schema change |
 |---|---|
 | **Invoicing** | `invoices` (business_id, customer_id, inquiry_id nullable, number unique per business, status enum `draft/sent/paid/overdue/cancelled`, currency, issue_date, due_date, subtotal/tax_total/total as `bigint` minor units, pdf_path, stripe_payment_link_id, sent_at, paid_at). `invoice_items` (invoice_id, description, quantity `numeric(12,3)`, unit_price `bigint` minor units, tax_rate `numeric(5,2)`, line_total). `payments` (invoice_id, amount, currency, stripe_payment_intent_id unique, status, paid_at). A storage bucket `invoices` (private) |
-| **Inbound email sync** | No changes to existing tables: replies become `messages` rows with `direction = 'inbound'` and `status = 'received'`, routed by `inquiries.reply_token` or `messages.rfc_message_id`. New `inbound_emails` (raw provider payload `jsonb`, provider id unique, matched inquiry_id, processed_at, error) for audit and reprocessing |
 | **Employees** | Use `memberships.role = 'member'`. Add `membership_invitations` (business_id, email, role, token, expires_at, accepted_at) |
 | **Self-registration** | No changes: `create_business_with_owner(…, p_status => 'pending')` |
 | **Internal notes** | `inquiry_notes` (business_id, inquiry_id, author_id, body, created_at), plus a `note_added` event type |
 | **Priority** | `inquiries.priority` enum (`low/normal/high`) |
-| **Attachments** | `message_attachments` (business_id, message_id, storage_path, filename, mime_type, size_bytes), plus a private bucket |
-| **Follow-up replies** | `drop index messages_one_outbound_per_inquiry`. No other changes: `in_reply_to` and `references_header` already exist for threading (PRD §11.3) |
+| **Attachments** | `message_attachments` (business_id, message_id, storage_path, filename, mime_type, size_bytes), plus a private bucket. Inbound replies already record their attachment filenames in `messages.attachment_names` |
 | **Delivery tracking** | Add `delivered_at`, `bounced_at` and `complained_at` to `messages`, updated by a Resend webhook matched on `provider_message_id` |
 | **Data retention** | `businesses.retention_days`, plus a scheduled job (`pg_cron`) |

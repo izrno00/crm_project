@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MessageCount } from "@/components/app/message-count";
 import { StatusBadge } from "@/components/app/status-badge";
 import {
   Table,
@@ -31,7 +32,7 @@ type Props = {
 
 // The desktop list (LIST-1). The whole row is clickable through one stretched link in the
 // customer cell, so keyboard users get a single tab stop per inquiry. Unread rows (LIST-2) are
-// bold with a dot.
+// bold with a dot. Website and Received only show from `xl` up, so the subject keeps room at `lg`.
 export function InquiryTable({ items, timeZone, now, sourceNames, showSource, view }: Props) {
   return (
     <Table className="table-fixed">
@@ -41,8 +42,11 @@ export function InquiryTable({ items, timeZone, now, sourceNames, showSource, vi
           <TableHead className="w-40">{t.columns.status}</TableHead>
           <TableHead className="w-[28%]">{t.columns.customer}</TableHead>
           <TableHead>{t.columns.subject}</TableHead>
-          {showSource ? <TableHead className="w-40">{t.columns.website}</TableHead> : null}
-          <TableHead className="w-36 text-right">{t.columns.received}</TableHead>
+          {showSource ? (
+            <TableHead className="hidden w-40 xl:table-cell">{t.columns.website}</TableHead>
+          ) : null}
+          <TableHead className="w-32 text-right">{t.columns.lastActivity}</TableHead>
+          <TableHead className="hidden w-32 text-right xl:table-cell">{t.columns.received}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -82,15 +86,23 @@ export function InquiryTable({ items, timeZone, now, sourceNames, showSource, vi
                 </span>
               </Link>
             </TableCell>
-            <TableCell className={cn("truncate", inquiry.isUnread && "font-semibold")}>
-              {inquiry.subject}
+            <TableCell className={cn(inquiry.isUnread && "font-semibold")}>
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate">{inquiry.subject}</span>
+                <MessageCount replies={inquiry.messageCount} />
+              </span>
             </TableCell>
             {showSource ? (
-              <TableCell className="truncate text-muted-foreground">
+              <TableCell className="hidden truncate text-muted-foreground xl:table-cell">
                 {(inquiry.sourceId && sourceNames[inquiry.sourceId]) || t.unknownWebsite}
               </TableCell>
             ) : null}
             <TableCell className="text-right text-muted-foreground tabular-nums">
+              <time dateTime={inquiry.lastActivityAt}>
+                {formatReceived(inquiry.lastActivityAt, timeZone, now)}
+              </time>
+            </TableCell>
+            <TableCell className="hidden text-right text-muted-foreground tabular-nums xl:table-cell">
               <time dateTime={inquiry.createdAt}>
                 {formatReceived(inquiry.createdAt, timeZone, now)}
               </time>

@@ -12,7 +12,14 @@ const t = en.inquiries.detail.timeline;
 // "Show full email" under a reply: the email as it was sent, with the signature and the quoted
 // original (agreed 2026-11-08). Only this toggle needs client state; the rest of the timeline is
 // a server component. The text is plain and rendered as a text node.
-export function FullEmailToggle({ bodyText }: { bodyText: string }) {
+export function FullEmailToggle({
+  bodyText,
+  className,
+}: {
+  bodyText: string;
+  /** Extra classes for the email box, e.g. a background that contrasts with the bubble. */
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -25,7 +32,12 @@ export function FullEmailToggle({ bodyText }: { bodyText: string }) {
         {open ? t.hideFullEmail : t.showFullEmail}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <pre className="max-h-96 overflow-auto rounded-2xl bg-muted p-4 font-sans text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <pre
+          className={cn(
+            "max-h-96 overflow-auto rounded-2xl bg-muted p-4 font-sans text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]",
+            className,
+          )}
+        >
           {bodyText}
         </pre>
       </CollapsibleContent>

@@ -51,7 +51,7 @@ export async function InquiryResults({ params }: { params: Promise<InquiryListPa
             <InquiryRow
               inquiry={inquiry}
               href={inquiryHref(inquiry.id, query)}
-              meta={formatReceived(inquiry.createdAt, business.timezone, now)}
+              meta={formatReceived(inquiry.lastActivityAt, business.timezone, now)}
             />
           </li>
         ))}

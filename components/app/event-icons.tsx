@@ -7,6 +7,7 @@ import {
   RiMailAddLine,
   RiMailCheckLine,
   RiMailCloseLine,
+  RiReplyLine,
 } from "@remixicon/react";
 import type { EventType } from "@/lib/queries/dashboard";
 
@@ -19,4 +20,5 @@ export const eventIcons: Record<EventType, ReactNode> = {
   marked_unanswered: <RiArrowGoBackLine />,
   archived: <RiArchiveLine />,
   restored: <RiInboxUnarchiveLine />,
+  customer_replied: <RiReplyLine />,
 };

@@ -45,7 +45,7 @@ export function DetailsCard({
   inquiry,
   timeZone,
 }: {
-  inquiry: Pick<InquiryDetail, "status" | "createdAt" | "sourceName">;
+  inquiry: Pick<InquiryDetail, "status" | "createdAt" | "lastActivityAt" | "sourceName">;
   timeZone: string;
 }) {
   return (
@@ -65,6 +65,13 @@ export function DetailsCard({
           <dt className="text-muted-foreground">{infoText.received}</dt>
           <dd className="text-right tabular-nums">
             <time dateTime={inquiry.createdAt}>{formatDateTime(inquiry.createdAt, timeZone)}</time>
+          </dd>
+
+          <dt className="text-muted-foreground">{infoText.lastActivity}</dt>
+          <dd className="text-right tabular-nums">
+            <time dateTime={inquiry.lastActivityAt}>
+              {formatDateTime(inquiry.lastActivityAt, timeZone)}
+            </time>
           </dd>
 
           <dt className="text-muted-foreground">{infoText.website}</dt>

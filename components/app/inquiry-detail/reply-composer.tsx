@@ -16,9 +16,10 @@ import { cn } from "@/lib/utils";
 
 const t = en.inquiries.detail.composer;
 
-// The reply composer (PRD REP-1, REP-13; Tech.md §11.4). Plain text, one reply per inquiry: once
-// the reply is saved (sent or failed) the page re-renders without the composer, and a failed reply
-// is sent again from its Retry button. The draft is kept in this browser until the reply is saved.
+// The reply composer (PRD REP-1, REP-11, REP-13; Tech.md §11.4). Plain text, below the thread, for
+// any number of replies. Once a reply is saved (sent, or failed with Retry in the thread) the text,
+// the draft and the reply's id are cleared, so the next follow-up starts fresh. The draft is kept in
+// this browser until the reply is saved.
 
 const draftKey = (inquiryId: string) => `flowdesk:reply-draft:${inquiryId}`;
 
@@ -61,7 +62,9 @@ export function ReplyComposer({
   // null until the owner types: until then the composer shows the saved draft.
   const [typed, setTyped] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  // One id per reply, reused if the owner submits again, so a repeat can never send twice.
+  // One id per reply, reused if the owner submits the same reply again, so a repeat can never send
+  // twice. It is reset once the reply is saved; otherwise the next follow-up would reuse it and be
+  // refused as a duplicate.
   const messageId = useRef<string | null>(null);
 
   const content = typed ?? savedDraft;
@@ -81,8 +84,9 @@ export function ReplyComposer({
 
     startTransition(async () => {
       const result = await sendReply(reply);
-      // Saved (sent, or failed with Retry in the history): the text now lives in the timeline.
+      // Saved (sent, or failed with Retry in the thread): the text now lives in the thread.
       if (result.ok || result.saved) {
+        messageId.current = null;
         setTyped("");
         writeDraft(key, "");
       }
@@ -146,7 +150,9 @@ export function ReplyComposer({
           </Field>
 
           <div id={`${id}-signature`} className="flex flex-col gap-1">
-            <FieldDescription>{t.signatureNote}</FieldDescription>
+            <FieldDescription>
+              {context.quotesCustomerReply ? t.signatureNote.latestReply : t.signatureNote.original}
+            </FieldDescription>
             <p className="text-sm whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
               {context.signature}
             </p>

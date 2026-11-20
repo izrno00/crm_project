@@ -21,7 +21,6 @@ export const en = {
     replyTooLong: (max: number) => `Use at most ${max.toLocaleString("en-GB")} characters.`,
     senderNameRequired: "Enter a sender name.",
     senderNameTooLong: "Use at most 200 characters.",
-    replyToInvalid: "Enter a valid email address, or leave this empty.",
     signatureTooLong: (max: number) => `Use at most ${max.toLocaleString("en-GB")} characters.`,
   },
 
@@ -194,8 +193,11 @@ export const en = {
     unread: "Unread",
     stats: {
       total: { label: "Total inquiries", hint: "All time, archived excluded" },
-      new: { label: "New", hint: "Unanswered, under 48 hours old" },
-      awaiting: { label: "Awaiting response", hint: "Unanswered for 48 hours or more" },
+      new: { label: "New", hint: "Unanswered, waiting under 48 hours" },
+      awaiting: {
+        label: "Awaiting response",
+        hint: "Unanswered for 48 hours or more since the customer's last message",
+      },
       answered: { label: "Answered", hint: "Replied to or marked as answered" },
     },
     chart: {
@@ -213,7 +215,7 @@ export const en = {
     },
     attention: {
       title: "Needs attention",
-      description: "Unanswered inquiries, oldest first",
+      description: "Unanswered inquiries, waiting longest first",
       empty: "You're all caught up. Every inquiry has an answer.",
       viewAll: "View all unanswered",
       waiting: (age: string) => `Waiting ${age}`,
@@ -231,6 +233,7 @@ export const en = {
         marked_unanswered: (name: string) => `Marked ${name}'s inquiry as unanswered`,
         archived: (name: string) => `Archived ${name}'s inquiry`,
         restored: (name: string) => `Restored ${name}'s inquiry`,
+        customer_replied: (name: string) => `${name} replied`,
       },
     },
     empty: {
@@ -295,25 +298,25 @@ export const en = {
           "This can't be undone because the inquiry was answered with an email reply.",
         alreadyArchived: "This inquiry was already archived.",
         notArchived: "This inquiry isn't archived.",
-        alreadyReplied: "This inquiry already has a reply.",
+        alreadySent: "This reply was already submitted. Reload the page to see it.",
         archivedReadOnly: "This inquiry is archived. Restore it first.",
         cannotRetry: "This reply can't be sent again right now. Reload the page to see its status.",
       },
       deleteInquiryDialog: {
         title: "Delete this inquiry?",
-        description: (replies: number) =>
+        description: (messages: number) =>
           `This permanently deletes the inquiry and its history${
-            replies > 0 ? `, including ${replies === 1 ? "1 reply" : `${replies} replies`}` : ""
+            messages > 0 ? `, including ${messages === 1 ? "1 message" : `${messages} messages`}` : ""
           }. This can't be undone.`,
         confirm: "Delete inquiry",
         cancel: "Cancel",
       },
       deleteCustomerDialog: {
         title: (name: string) => `Delete ${name || "this customer"}?`,
-        description: (email: string, inquiries: number, replies: number) =>
+        description: (email: string, inquiries: number, messages: number) =>
           `This permanently deletes ${email} and everything linked to them: ${
             inquiries === 1 ? "1 inquiry" : `${inquiries} inquiries`
-          } and ${replies === 1 ? "1 reply" : `${replies} replies`}. This can't be undone.`,
+          } and ${messages === 1 ? "1 message" : `${messages} messages`}. This can't be undone.`,
         confirm: "Delete customer",
         cancel: "Cancel",
       },
@@ -326,18 +329,25 @@ export const en = {
         placeholder: (name: string) => `Write your reply to ${name || "the customer"}…`,
         counter: (length: number, max: number) =>
           `${length.toLocaleString("en-GB")} / ${max.toLocaleString("en-GB")}`,
-        signatureNote: "Added below your reply, followed by the customer's original message:",
+        signatureNote: {
+          original: "Added below your reply, followed by the customer's original message:",
+          latestReply: "Added below your reply, followed by the customer's latest reply:",
+        },
         shortcut: "Ctrl + Enter to send",
         send: "Send reply",
         sending: "Sending…",
       },
       original: {
         heading: "Original message",
-        from: (name: string) => `From ${name}`,
+        via: (website: string) => `via ${website}`,
       },
       timeline: {
-        label: "Communication history",
-        reply: "Your reply",
+        label: "Conversation",
+        you: "You",
+        showEarlier: (count: number) =>
+          count === 1 ? "Show 1 earlier message" : `Show ${count} earlier messages`,
+        hideEarlier: "Hide earlier messages",
+        newMarker: "New",
         showFullEmail: "Show full email",
         hideFullEmail: "Hide full email",
         failedWith: (reason: string) => `Failed: ${reason}`,
@@ -349,6 +359,13 @@ export const en = {
           unknown: "Unknown",
         },
         unknownHelp: "This reply may not have been sent. Check before trying again.",
+        inbound: {
+          noText: "(No message text)",
+          sentFrom: (address: string) => `Sent from ${address}`,
+          attachments: (names: readonly string[]) =>
+            `${names.length === 1 ? "1 attachment" : `${names.length} attachments`} not imported: ${names.join(", ")}`,
+          truncated: "This message was shortened because it was very long",
+        },
         retry: "Retry",
         retrying: "Sending…",
         events: {
@@ -357,6 +374,7 @@ export const en = {
           archived: "Archived",
           restored: "Restored",
         },
+        restoredByCustomer: "Restored because the customer replied",
       },
       customer: {
         heading: "Customer",
@@ -366,6 +384,7 @@ export const en = {
         heading: "Details",
         status: "Status",
         received: "Received",
+        lastActivity: "Last activity",
         website: "Website",
         unknownWebsite: "—",
       },
@@ -387,18 +406,23 @@ export const en = {
       clear: "Clear search",
     },
     sort: {
-      label: "Sort by received date",
-      desc: "Newest first",
-      asc: "Oldest first",
+      label: "Sort",
+      activity: "Latest activity",
+      activity_asc: "Oldest activity",
+      desc: "Newest received",
+      asc: "Oldest received",
     },
     columns: {
       status: "Status",
       customer: "Customer",
       subject: "Subject",
       website: "Website",
+      lastActivity: "Last activity",
       received: "Received",
     },
-    tableCaption: "Your inquiries, with their status, customer, subject and when they were received",
+    messageCount: (count: number) => `${count} messages in this conversation`,
+    tableCaption:
+      "Your inquiries, with their status, customer, subject, last activity and when they were received",
     unknownWebsite: "—",
     summary: (from: number, to: number, total: number) =>
       total === 1
@@ -448,19 +472,20 @@ export const en = {
     email: {
       title: "Email",
       cardTitle: "Replies to customers",
-      cardDescription:
-        "How your replies look to customers, and where their answers go.",
+      cardDescription: "How your replies look to customers, and when Flowdesk emails you.",
       senderName: "Sender name",
       senderNameHelp: "Customers see this name as the sender of your replies.",
       senderAddress: "Sender address",
       senderAddressHelp: "Managed by your Flowdesk administrator.",
-      replyTo: "Reply-to address",
-      replyToHelp: (email: string) =>
-        `When a customer answers your reply, it goes here. Leave empty to use your business email (${email}).`,
+      repliesNote: "When customers answer, their replies appear in Flowdesk.",
       signature: "Signature",
       signatureHelp: "Added below every reply. Leave empty to use the default shown here.",
       bcc: "BCC me on replies",
       bccHelp: (email: string) => `Send a copy of every reply to ${email}.`,
+      notifications: "Notifications",
+      notifyNewInquiry: "Email me about new inquiries",
+      notifyCustomerReply: "Email me when a customer replies",
+      notifyHelp: (email: string) => `Sent to ${email}.`,
       submit: "Save email settings",
       saved: "Email settings saved.",
       errors: {
@@ -484,6 +509,29 @@ export const en = {
       open: "Open in Flowdesk",
       footer: (business: string) =>
         `You're receiving this because new-inquiry notifications are turned on for ${business}.`,
+    },
+    customerReply: {
+      subject: (name: string, subject: string) => `${name} replied: ${subject}`,
+      preview: (name: string) => `${name} answered your email.`,
+      heading: (name: string) => `${name} replied`,
+      subjectLabel: "Inquiry",
+      received: "Received",
+      noText: "(No message text)",
+      open: "Open in Flowdesk",
+      footer: (business: string) =>
+        `You're receiving this because customer-reply notifications are turned on for ${business}. You can turn them off in Settings → Email.`,
+    },
+    misdirectedReply: {
+      subject: (name: string, subject: string) => `Not delivered to ${name}: ${subject}`,
+      preview: (name: string) => `Your email didn't reach ${name}. Reply in Flowdesk instead.`,
+      heading: (name: string) => `Your email didn't reach ${name}`,
+      body: (name: string) =>
+        `You answered from your own inbox, so your email went to Flowdesk instead of to ${name}. Flowdesk did not forward it, and ${name} has not received it.`,
+      action: "Please open the conversation and send your reply from Flowdesk.",
+      subjectLabel: "Inquiry",
+      open: "Open in Flowdesk",
+      footer: (business: string) =>
+        `You're receiving this because someone at ${business} answered a copy of a Flowdesk reply from their own inbox.`,
     },
   },
 

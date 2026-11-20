@@ -12,7 +12,7 @@ import { en } from "@/lib/strings/en";
 
 const t = en.dashboard.attention;
 
-// Unanswered inquiries, oldest first, with how long each has been waiting (DASH-4).
+// Unanswered inquiries, waiting longest first, with how long each has been waiting (DASH-4).
 export async function NeedsAttention() {
   await requireBusiness();
   const inquiries = await getNeedsAttention();
@@ -33,7 +33,7 @@ export async function NeedsAttention() {
           <ul className="flex flex-col">
             {inquiries.map((inquiry) => (
               <li key={inquiry.id}>
-                <InquiryRow inquiry={inquiry} meta={t.waiting(formatAge(inquiry.createdAt, now))} />
+                <InquiryRow inquiry={inquiry} meta={t.waiting(formatAge(inquiry.waitingSince, now))} />
               </li>
             ))}
           </ul>
@@ -41,7 +41,7 @@ export async function NeedsAttention() {
       </CardContent>
       <CardFooter>
         <Link
-          href={inquiriesHref({ status: "unanswered", sort: "asc" })}
+          href={inquiriesHref({ status: "unanswered", sort: "activity_asc" })}
           className={buttonVariants({ variant: "ghost", size: "sm" })}
         >
           {t.viewAll}

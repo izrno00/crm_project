@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildTimeline,
+  collapseRange,
+  firstNewMessageId,
   messageState,
   SENDING_STALE_MS,
   type EventInput,
@@ -99,8 +101,49 @@ describe("buildTimeline", () => {
     });
   });
 
-  it("skips inbound messages, which the MVP does not use", () => {
-    expect(buildTimeline([message({ status: "received" })], [], NOW)).toEqual([]);
+  it("includes customer replies at their received time, flagging another sender", () => {
+    const inbound = message({
+      id: "in",
+      direction: "inbound",
+      status: "received",
+      created_at: "2026-11-08T11:59:00Z",
+      received_at: "2026-11-08T10:30:00Z",
+      sent_at: null,
+      content: "",
+      from_email: "Other@Example.com",
+      attachment_names: ["a.jpg"],
+      is_truncated: true,
+    });
+    const items = buildTimeline(
+      [message({ id: "out", created_at: "2026-11-08T11:00:00Z" }), inbound],
+      [],
+      NOW,
+      "jane@example.com",
+    );
+    expect(items.map((item) => item.id)).toEqual(["in", "out"]);
+    expect(items[0]).toMatchObject({
+      direction: "inbound",
+      state: "received",
+      createdAt: "2026-11-08T10:30:00Z",
+      differentSender: true,
+      attachmentNames: ["a.jpg"],
+      isTruncated: true,
+    });
+    const same = buildTimeline([{ ...inbound, from_email: "JANE@example.com" }], [], NOW, "jane@example.com");
+    expect(same[0]).toMatchObject({ differentSender: false });
+  });
+
+  it("labels a restore without an actor as automatic", () => {
+    const items = buildTimeline(
+      [],
+      [
+        event({ id: "auto", type: "restored", actor_id: null }),
+        event({ id: "owner", type: "restored", actor_id: "u1" }),
+        event({ id: "arch", type: "archived", actor_id: null }),
+      ],
+      NOW,
+    );
+    expect(items.map((item) => item.kind === "event" && item.automatic)).toEqual([true, false, false]);
   });
 
   it("returns an empty list for an inquiry with no history", () => {
@@ -111,5 +154,69 @@ describe("buildTimeline", () => {
     const at = "2026-11-08T10:00:00Z";
     const items = buildTimeline([message({ id: "m", created_at: at })], [event({ id: "e", created_at: at })], NOW);
     expect(items.map((item) => item.id)).toEqual(["m", "e"]);
+  });
+
+  it("marks the owner's replies as outbound", () => {
+    expect(buildTimeline([message()], [], NOW)[0]).toMatchObject({ direction: "outbound" });
+  });
+});
+
+describe("firstNewMessageId", () => {
+  const items = buildTimeline(
+    [
+      message({ id: "r1", direction: "inbound", status: "received", received_at: "2026-11-08T09:00:00Z" }),
+      message({ id: "out", created_at: "2026-11-08T10:00:00Z" }),
+      message({ id: "r2", direction: "inbound", status: "received", received_at: "2026-11-08T11:00:00Z" }),
+    ],
+    [],
+    NOW,
+  );
+
+  it("is the first customer reply after the owner last had the inquiry open", () => {
+    expect(firstNewMessageId(items, true, "2026-11-08T10:30:00Z")).toBe("r2");
+  });
+
+  it("is the first customer reply when the inquiry was never opened", () => {
+    expect(firstNewMessageId(items, true, null)).toBe("r1");
+  });
+
+  it("is null when the inquiry is read or nothing is new", () => {
+    expect(firstNewMessageId(items, false, null)).toBeNull();
+    expect(firstNewMessageId(items, true, "2026-11-08T11:30:00Z")).toBeNull();
+  });
+});
+
+describe("collapseRange", () => {
+  // A thread of messages 0..n-1 (0 = the original inquiry), with no status events.
+  const thread = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+  it("shows threads of up to 6 messages in full", () => {
+    expect(collapseRange(thread(1))).toBeNull();
+    expect(collapseRange(thread(6))).toBeNull();
+  });
+
+  it("keeps the original and the latest 4 messages of a longer thread", () => {
+    expect(collapseRange(thread(7))).toEqual({ from: 1, to: 3, hiddenMessages: 2 });
+    expect(collapseRange(thread(12))).toEqual({ from: 1, to: 8, hiddenMessages: 7 });
+  });
+
+  it("hides status events inside the collapsed part, but counts only messages", () => {
+    //            0  ev  1  2  ev  3  4  5  6  7
+    const entries = [0, null, 1, 2, null, 3, 4, 5, 6, 7];
+    // 8 messages: hide 1..3, show 4..7. The two events before message 4 are hidden too.
+    expect(collapseRange(entries)).toEqual({ from: 1, to: 6, hiddenMessages: 3 });
+  });
+
+  it("hides an event between the last hidden and the first visible message", () => {
+    const entries = [0, 1, 2, 3, null, 4, 5, 6, 7];
+    // Hide 1..3 and the event right before message 4: the thread shows again at message 4.
+    expect(collapseRange(entries)).toEqual({ from: 1, to: 5, hiddenMessages: 3 });
+  });
+
+  it("never hides the first new message or anything after it", () => {
+    expect(collapseRange(thread(10), 3)).toEqual({ from: 1, to: 3, hiddenMessages: 2 });
+    expect(collapseRange(thread(10), 1)).toBeNull();
+    // A new message that is already in the visible tail changes nothing.
+    expect(collapseRange(thread(10), 8)).toEqual({ from: 1, to: 6, hiddenMessages: 5 });
   });
 });

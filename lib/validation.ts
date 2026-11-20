@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_REPLY_LENGTH, MAX_SIGNATURE_LENGTH, normalizeNewlines } from "@/lib/email/reply-content";
-import { MAX_SEARCH_LENGTH, SORT_ORDERS, STATUS_FILTERS } from "@/lib/inquiry-list";
+import { DEFAULT_SORT, MAX_SEARCH_LENGTH, SORT_ORDERS, STATUS_FILTERS } from "@/lib/inquiry-list";
 import { en } from "@/lib/strings/en";
 
 const v = en.validation;
@@ -114,12 +114,6 @@ export const emailSettingsSchema = z.object({
     .string()
     .transform((name) => name.replace(/\s+/g, " ").trim())
     .pipe(z.string().min(1, v.senderNameRequired).max(200, v.senderNameTooLong)),
-  replyToEmail: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .refine((email) => email === "" || z.email().safeParse(email).success, v.replyToInvalid)
-    .transform((email) => email || null),
   signature: z
     .string()
     .transform(normalizeNewlines)
@@ -131,6 +125,10 @@ export const emailSettingsSchema = z.object({
     )
     .transform((signature) => signature || null),
   bccReplies: z.boolean(),
+  // Notification toggles (PRD NOT-2, NOT-4). The Reply-to field is gone: customer replies come
+  // back to the inquiry's own reply address (agreed 2026-11-20).
+  notifyNewInquiry: z.boolean(),
+  notifyCustomerReply: z.boolean(),
 });
 
 // The inquiry list's search params (Tech.md §11.3). Anything invalid falls back to its default
@@ -144,6 +142,6 @@ export const inquiryListParamsSchema = z.object({
     .preprocess(firstValue, z.string())
     .transform((text) => text.trim().slice(0, MAX_SEARCH_LENGTH))
     .catch(""),
-  sort: z.preprocess(firstValue, z.enum(SORT_ORDERS)).catch("desc"),
+  sort: z.preprocess(firstValue, z.enum(SORT_ORDERS)).catch(DEFAULT_SORT),
   page: z.preprocess(firstValue, z.coerce.number().int().min(1).max(1_000_000)).catch(1),
 });

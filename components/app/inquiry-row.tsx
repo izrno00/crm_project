@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MessageCount } from "@/components/app/message-count";
 import { StatusBadge } from "@/components/app/status-badge";
 import type { InquirySummary } from "@/lib/queries/dashboard";
 import { cn } from "@/lib/utils";
@@ -33,7 +34,10 @@ export function InquiryRow({
           <p className={cn("truncate text-sm", inquiry.isUnread ? "font-semibold" : "font-medium")}>
             {inquiry.customerName}
           </p>
-          <p className="truncate text-sm text-muted-foreground">{inquiry.subject}</p>
+          <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+            <span className="truncate">{inquiry.subject}</span>
+            <MessageCount replies={inquiry.messageCount} />
+          </p>
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">

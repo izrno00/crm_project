@@ -24,13 +24,20 @@ export async function updateEmailSettings(
 ): Promise<ActionState> {
   const { supabase, business } = await requireBusiness();
 
+  const toggle = (key: string) => (text(formData, key) === "on" ? "on" : "off");
   const values = {
     senderName: text(formData, "senderName"),
-    replyToEmail: text(formData, "replyToEmail"),
     signature: text(formData, "signature"),
-    bccReplies: text(formData, "bccReplies") === "on" ? "on" : "off",
+    bccReplies: toggle("bccReplies"),
+    notifyNewInquiry: toggle("notifyNewInquiry"),
+    notifyCustomerReply: toggle("notifyCustomerReply"),
   };
-  const parsed = emailSettingsSchema.safeParse({ ...values, bccReplies: values.bccReplies === "on" });
+  const parsed = emailSettingsSchema.safeParse({
+    ...values,
+    bccReplies: values.bccReplies === "on",
+    notifyNewInquiry: values.notifyNewInquiry === "on",
+    notifyCustomerReply: values.notifyCustomerReply === "on",
+  });
   if (!parsed.success) {
     return { ok: false, fieldErrors: z.flattenError(parsed.error).fieldErrors, values };
   }
@@ -39,9 +46,10 @@ export async function updateEmailSettings(
     .from("businesses")
     .update({
       sender_name: parsed.data.senderName,
-      reply_to_email: parsed.data.replyToEmail,
       signature: parsed.data.signature,
       bcc_replies: parsed.data.bccReplies,
+      notify_new_inquiry: parsed.data.notifyNewInquiry,
+      notify_customer_reply: parsed.data.notifyCustomerReply,
     })
     .eq("id", business.id)
     .select("id");
@@ -53,9 +61,10 @@ export async function updateEmailSettings(
     message: t.saved,
     values: {
       senderName: parsed.data.senderName,
-      replyToEmail: parsed.data.replyToEmail ?? "",
       signature: parsed.data.signature ?? "",
       bccReplies: parsed.data.bccReplies ? "on" : "off",
+      notifyNewInquiry: parsed.data.notifyNewInquiry ? "on" : "off",
+      notifyCustomerReply: parsed.data.notifyCustomerReply ? "on" : "off",
     },
   };
 }
