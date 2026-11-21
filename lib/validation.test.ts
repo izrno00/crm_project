@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptInviteSchema,
+  aiSettingsSchema,
   changePasswordSchema,
   emailSchema,
   emailSettingsSchema,
@@ -241,5 +242,64 @@ describe("emailSettingsSchema", () => {
   it("allows a signature of up to 1,000 characters", () => {
     expect(emailSettingsSchema.parse({ ...valid, signature: "Best,\r\nMarko" }).signature).toBe("Best,\nMarko");
     expect(emailSettingsSchema.safeParse({ ...valid, signature: "x".repeat(1_001) }).success).toBe(false);
+  });
+});
+
+describe("aiSettingsSchema", () => {
+  const filled = {
+    enabled: true,
+    replyDelayMinutes: "30",
+    followUpCount: "1",
+    about: "We clean homes.",
+    services: "Regular and deep cleaning.",
+    prices: "From 25 EUR per hour.",
+    workingHours: "Mon-Fri 8-16",
+    location: "",
+    contact: "",
+    faq: "",
+    extraInstructions: "",
+  };
+
+  it("accepts filled settings and converts the select values to numbers", () => {
+    const result = aiSettingsSchema.safeParse(filled);
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ replyDelayMinutes: 30, followUpCount: 1 });
+  });
+
+  it("accepts every allowed delay and follow-up count, and nothing else", () => {
+    for (const delay of ["5", "15", "30", "60", "120", "240"]) {
+      expect(aiSettingsSchema.safeParse({ ...filled, replyDelayMinutes: delay }).success).toBe(true);
+    }
+    for (const count of ["0", "1", "2"]) {
+      expect(aiSettingsSchema.safeParse({ ...filled, followUpCount: count }).success).toBe(true);
+    }
+    for (const delay of ["0", "10", "", "abc", "30.5"]) {
+      expect(aiSettingsSchema.safeParse({ ...filled, replyDelayMinutes: delay }).success).toBe(false);
+    }
+    for (const count of ["3", "-1", ""]) {
+      expect(aiSettingsSchema.safeParse({ ...filled, followUpCount: count }).success).toBe(false);
+    }
+  });
+
+  it("requires the four fields only while AI replies are on, and names each blank one", () => {
+    const blank = { ...filled, services: "  ", workingHours: "\n" };
+    const on = aiSettingsSchema.safeParse(blank);
+    expect(on.success).toBe(false);
+    const paths = on.error!.issues.map((issue) => issue.path.join("."));
+    expect(paths.sort()).toEqual(["services", "workingHours"]);
+
+    expect(aiSettingsSchema.safeParse({ ...blank, enabled: false }).success).toBe(true);
+  });
+
+  it("trims the texts, normalises Windows line breaks and allows 2,000 characters", () => {
+    const result = aiSettingsSchema.safeParse({ ...filled, faq: "  Q?\r\nA.  " });
+    expect(result.data?.faq).toBe("Q?\nA.");
+
+    // A browser posts textarea line breaks as CRLF; they count once, as stored.
+    const lines = "x\r\n".repeat(1000).trim();
+    expect(aiSettingsSchema.safeParse({ ...filled, about: lines }).success).toBe(true);
+    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2000) }).success).toBe(true);
+    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2001) }).success).toBe(false);
+    expect(aiSettingsSchema.safeParse({ ...filled, location: "a".repeat(2001) }).success).toBe(false);
   });
 });

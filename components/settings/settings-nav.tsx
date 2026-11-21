@@ -11,6 +11,7 @@ const t = en.settings.tabs;
 const TABS = [
   { href: "/settings/account", label: t.account },
   { href: "/settings/email", label: t.email },
+  { href: "/settings/ai", label: t.ai },
 ] as const;
 
 // The settings tab bar. Each tab is a link to its own page. With `pathname` null no tab is

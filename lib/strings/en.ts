@@ -22,6 +22,10 @@ export const en = {
     senderNameRequired: "Enter a sender name.",
     senderNameTooLong: "Use at most 200 characters.",
     signatureTooLong: (max: number) => `Use at most ${max.toLocaleString("en-GB")} characters.`,
+    aiFieldTooLong: (max: number) => `Use at most ${max.toLocaleString("en-GB")} characters.`,
+    aiFieldRequired: "Fill this in to use AI replies.",
+    aiDelayInvalid: "Choose a reply delay from the list.",
+    aiFollowUpsInvalid: "Choose how many follow-ups to send.",
   },
 
   auth: {
@@ -467,6 +471,7 @@ export const en = {
       label: "Settings sections",
       account: "Account",
       email: "Email",
+      ai: "AI replies",
     },
     email: {
       title: "Email",
@@ -489,6 +494,86 @@ export const en = {
       saved: "Email settings saved.",
       errors: {
         generic: "Something went wrong. Please try again.",
+      },
+    },
+    // Settings → AI replies (PRD AI-1 to AI-7, Tech.md §18.2).
+    ai: {
+      title: "AI replies",
+      cardTitle: "AI replies",
+      cardDescription:
+        "Let AI answer new inquiries for you, using your business information, and follow up when the customer doesn't answer.",
+      enabled: "AI replies",
+      enabledHelp:
+        "New inquiries that arrive while this is on get a reply written by AI. Inquiries that arrived earlier stay with you.",
+      // PRD AI-3: names the required fields that are still empty.
+      missingHint: (labels: readonly string[]) =>
+        `To turn on AI replies, fill in ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(labels)}.`,
+      // PRD AI-7.
+      cancelNote: (count: number) =>
+        `Turning this off cancels ${count} scheduled AI ${count === 1 ? "message" : "messages"}.`,
+      delay: "Reply delay",
+      delayHelp: "How long after an inquiry arrives the AI reply is sent, at any time of day.",
+      delayOptions: {
+        5: "5 min",
+        15: "15 min",
+        30: "30 min",
+        60: "1 hour",
+        120: "2 hours",
+        240: "4 hours",
+      } as Record<number, string>,
+      followUps: "Follow-ups",
+      followUpsHelp:
+        "Short check-ins sent 48 hours after the previous message, until the customer replies.",
+      followUpOptions: {
+        0: "None",
+        1: "1",
+        2: "2",
+      } as Record<number, string>,
+      businessInfo: "Business information",
+      businessInfoHelp:
+        "The AI answers only from what you write here. Write it in any language; the AI replies in the customer's language.",
+      optional: "optional",
+      counter: (count: number, max: number) =>
+        `${count.toLocaleString("en-GB")} / ${max.toLocaleString("en-GB")}`,
+      fields: {
+        about: {
+          label: "About",
+          help: "What your business does and who it is for.",
+        },
+        services: {
+          label: "Services",
+          help: "The services you offer.",
+        },
+        prices: {
+          label: "Estimated prices",
+          help: "The AI quotes only these prices, and always as estimates.",
+        },
+        workingHours: {
+          label: "Working hours",
+          help: "Information for the AI only. Replies are sent at any time of day.",
+        },
+        location: {
+          label: "Location / service area",
+          help: "Where you are, or the area you cover.",
+        },
+        contact: {
+          label: "Contact phone / booking link",
+          help: "How customers can reach you or book.",
+        },
+        faq: {
+          label: "FAQ",
+          help: "Questions customers often ask, with your answers.",
+        },
+        extraInstructions: {
+          label: "Extra instructions",
+          help: "Tone and style only, for example “write friendly and short replies”. They can't change what the AI is allowed to say.",
+        },
+      },
+      submit: "Save AI settings",
+      saved: "AI settings saved.",
+      errors: {
+        generic: "Something went wrong. Please try again.",
+        fix: "Please fix the fields marked below.",
       },
     },
   },

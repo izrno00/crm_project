@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  AI_FIELD_MAX_LENGTH,
+  AI_FOLLOW_UP_COUNTS,
+  AI_REPLY_DELAYS,
+  missingRequiredFields,
+} from "@/lib/ai/settings";
 import { MAX_REPLY_LENGTH, MAX_SIGNATURE_LENGTH, normalizeNewlines } from "@/lib/email/reply-content";
 import { DEFAULT_SORT, MAX_SEARCH_LENGTH, SORT_ORDERS, STATUS_FILTERS } from "@/lib/inquiry-list";
 import { en } from "@/lib/strings/en";
@@ -130,6 +136,49 @@ export const emailSettingsSchema = z.object({
   notifyNewInquiry: z.boolean(),
   notifyCustomerReply: z.boolean(),
 });
+
+// Settings → AI replies (PRD AI-1 to AI-5, Tech.md §18.2). The texts are trimmed and their Windows
+// line breaks normalised first, so the length matches what is stored (DB.md §5.12 checks
+// char_length <= 2000). The four required fields must be filled only while AI replies are on; the
+// database check `business_ai_settings_required_when_enabled` is the backstop.
+const aiText = z
+  .string()
+  .transform(normalizeNewlines)
+  .pipe(z.string().trim().max(AI_FIELD_MAX_LENGTH, v.aiFieldTooLong(AI_FIELD_MAX_LENGTH)));
+
+// A select's value as posted ("30"), or already a number. A blank string stays a string and fails,
+// instead of becoming 0 the way `Number("")` would.
+const numberFromForm = (value: unknown) =>
+  typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+
+export const aiSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    replyDelayMinutes: z.preprocess(
+      numberFromForm,
+      z.literal(AI_REPLY_DELAYS, { error: v.aiDelayInvalid }),
+    ),
+    followUpCount: z.preprocess(
+      numberFromForm,
+      z.literal(AI_FOLLOW_UP_COUNTS, { error: v.aiFollowUpsInvalid }),
+    ),
+    about: aiText,
+    services: aiText,
+    prices: aiText,
+    workingHours: aiText,
+    location: aiText,
+    contact: aiText,
+    faq: aiText,
+    extraInstructions: aiText,
+  })
+  .superRefine((settings, ctx) => {
+    if (!settings.enabled) return;
+    for (const field of missingRequiredFields(settings)) {
+      ctx.addIssue({ code: "custom", path: [field], message: v.aiFieldRequired });
+    }
+  });
+
+export type AiSettingsInput = z.infer<typeof aiSettingsSchema>;
 
 // The inquiry list's search params (Tech.md §11.3). Anything invalid falls back to its default
 // on its own, so a hand-edited URL never breaks the page. A repeated param (?page=2&page=3)
