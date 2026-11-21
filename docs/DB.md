@@ -391,7 +391,7 @@ Constraints: `unique (provider_email_id)`, `check (outcome in ('pending','import
 Retention: rows that end `unmatched` or `ignored` are deleted after 30 days by the inbound pipeline (Tech.md §10.3). Other rows live as long as their inquiry (cascade).
 
 ### 5.12 `business_ai_settings`
-One row per business: the AI replies settings and the business information the AI uses (PRD AI-1 to AI-5, migration 13). The row always exists: migration 13 inserts one for every existing business, and `create_business_with_owner` inserts one for each new business. Owners never insert or delete it; they update it from Settings → AI replies.
+One row per business: the AI replies settings and the business information the AI uses (PRD AI-1 to AI-5, migration 13). The row always exists: migration 13 inserts one for every existing business, and `create_business_with_owner` inserts one for each new business. Owners never insert or delete it; they update it from the Automations page.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -411,7 +411,7 @@ One row per business: the AI replies settings and the business information the A
 | `updated_at` | timestamptz | no | `now()` | Trigger-maintained |
 
 Constraints:
-- `check (char_length(x) <= 2000)` for each of the eight text fields
+- `check (char_length(x) <= 2000)` for each of the eight text fields. The app limits them to 1,000 (`AI_FIELD_MAX_LENGTH`, PRD AI-2); the looser check is the backstop
 - `business_ai_settings_required_when_enabled`: `check (not enabled or (btrim(about) <> '' and btrim(services) <> '' and btrim(prices) <> '' and btrim(working_hours) <> ''))`. The database itself refuses to turn AI on without the required fields (PRD AI-3), and refuses to clear a required field while AI is on
 
 Turning `enabled` from `true` to `false` cancels every pending AI job of the business (trigger `on_ai_settings_disabled`, §7.4).
@@ -951,7 +951,7 @@ and (storage.foldername(name))[1] in (select id::text from private.active_busine
 | Customers / inquiries | 12 customers and 30 inquiries per business, spread over ~42 days: 7 new (< 48 h; some unread; one with a failed reply), 8 awaiting (backdated > 48 h), 12 answered (9 by email, 3 marked answered manually), 3 archived (2 unanswered, 1 answered), 5 unread in total. One returning customer (Marko Kovač) has 3 inquiries. Demo customers use `@seed.example.com` addresses, so no real person is ever emailed |
 | Messages | Per business: 10 `sent` replies and 1 `failed` reply (to test Retry) |
 | Events | Matching `received` (30), `reply_sent` (10), `reply_failed` (1), `marked_answered` (3) and `archived` (3) events, backdated to when each happened |
-| AI settings (Phase 12) | No seed. Migration 13 gives both businesses a `business_ai_settings` row (off, empty). For testing, Test Business A's business information is filled in through Settings → AI replies. Demo inquiries are never AI-handled (`ai_auto_reply = false`); AI is tested with fresh intake inquiries |
+| AI settings (Phase 12) | No seed. Migration 13 gives both businesses a `business_ai_settings` row (off, empty). For testing, Test Business A's business information is filled in on the Automations page. Demo inquiries are never AI-handled (`ai_auto_reply = false`); AI is tested with fresh intake inquiries |
 | Conversations (Phase 11) | `supabase/seed-conversations.sql`, Test Business A only, on demo inquiries whose customers have `@seed.example.com` addresses (nothing is emailed). **Insert-only**: inbound rows go through the real triggers. (1) A **reopened** conversation: an answered inquiry gets a customer reply and becomes unread and New. (2) A **long thread** of 8 messages, alternating, to test collapsing. (3) An **unusual reply** from a different address with two attachment names. (4) An **archived** inquiry that gets a customer reply and is restored automatically |
 
 Notes on the dev data:

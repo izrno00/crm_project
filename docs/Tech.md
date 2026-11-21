@@ -149,12 +149,12 @@ app/
     dashboard/page.tsx
     inquiries/page.tsx
     inquiries/[id]/page.tsx
+    automations/page.tsx             AI replies (Phase 12, §18.2)
     settings/layout.tsx              Tab navigation
     settings/page.tsx                Redirects to /settings/business
     settings/business/page.tsx
     settings/email/page.tsx
     settings/integration/page.tsx
-    settings/ai/page.tsx             AI replies tab (Phase 12, §18.2)
     settings/account/page.tsx
   admin/
     layout.tsx                       Guard: requirePlatformAdmin()
@@ -169,6 +169,7 @@ components/
   ui/                                shadcn components (generated, do not hand-edit beyond variants)
   app/                               Owner-area components: app-sidebar, stat-card, inquiry-table,
                                      status-badge, timeline, reply-composer, code-snippet, …
+  app/automations/                   AI replies settings form and the "Try it" card (§18.2)
   app/inquiry-detail/thread-view.tsx Client scroll region of the chat window: "New" marker, scroll (Phase 10, redesigned 2026-11-20)
   admin/                             Admin components
 emails/
@@ -354,7 +355,7 @@ Email template links (hosted templates, set per environment):
 | **Change login email** | Settings → Account → `auth.updateUser({ email })`. With Secure email change on, Supabase sends a link to each address; the change applies after both are confirmed |
 | **Change password** | Settings → Account → current password + new password twice. The current password is verified with `signInWithPassword` on a throwaway supabase-js client (`persistSession: false`) so the user's cookies are untouched, then `auth.updateUser({ password })` on the user client |
 | **Session refresh** | `proxy.ts` → `utils/supabase/middleware.ts` calls `supabase.auth.getClaims()` on every matched request and writes refreshed cookies |
-| **Route protection** | Optimistic: the proxy redirects requests with no session on `/dashboard`, `/inquiries`, `/settings` and `/admin` to `/login?next=…`. Authoritative: the DAL in every page, action and route |
+| **Route protection** | Optimistic: the proxy redirects requests with no session on `/dashboard`, `/inquiries`, `/automations`, `/settings` and `/admin` to `/login?next=…`. Authoritative: the DAL in every page, action and route |
 
 ### 6.3 Admin onboarding (`lib/actions/admin.ts` → `createBusiness`)
 1. Run `requirePlatformAdmin()` and validate the input with zod (business name, email, website, timezone, owner name, owner email).
@@ -682,7 +683,7 @@ Unexpected errors mark the row `failed` with a reason code and rethrow, so the r
 ## 11. Feature implementation notes
 
 ### 11.1 Owner app shell (`app/(app)/layout.tsx`)
-- shadcn `Sidebar` with the Flowdesk logo, Dashboard, Inquiries (unread badge), Settings, the account dropdown (name, email, Sign out) and the theme toggle. On mobile it collapses to a sheet.
+- shadcn `Sidebar` with the Flowdesk logo, Dashboard, Inquiries (unread badge), Automations, Settings, the account dropdown (name, email, Sign out) and the theme toggle. On mobile it collapses to a sheet.
 - The sidebar frame is static. The business name, user menu and unread count are server components inside `<Suspense>` with skeleton fallbacks. Each calls `requireBusiness()`, which is de-duplicated per request.
 - The active-link highlight reads `usePathname()`, which is runtime data on dynamic routes such as `/inquiries/[id]`. `NavMain` therefore also sits inside a `<Suspense>`, whose fallback is the same links without a highlight (`NavMenu`). `SidebarInset` already renders the page's `<main>`, so page content goes in a `<div>`, not a second `<main>`.
 
@@ -783,11 +784,10 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 |---|---|
 | Business | User client `update` on `businesses` (column grants allow only the permitted fields). The timezone `Select` is built from `Intl.supportedValuesOf('timeZone')`. **Logo:** the browser client uploads directly to Storage `business-logos/{business_id}/logo-{ts}.{ext}` (Storage RLS, 1 MB, png/jpeg/webp), then a server action saves `logo_path` and deletes the previous file |
 | Email | **Built in Phase 6 with replies (agreed 2026-11-08); changed in Phase 11 (2026-11-20).** `sender_name`, `signature`, `bcc_replies`, plus a **Notifications** section with two `Switch`es: "Email me about new inquiries" (`notify_new_inquiry`) and "Email me when a customer replies" (`notify_customer_reply`), each with the help text "Sent to {business email}". The **Reply-to field is removed**: a muted note says "When customers answer, their replies appear in Flowdesk." `emailSettingsSchema` drops `replyToEmail` and adds `notifyNewInquiry` and `notifyCustomerReply` (booleans); the action no longer writes `reply_to_email`. The sender address is displayed read-only as the address customers actually see (`resolveSender()`, §8.1). An empty signature is saved as `null` (use the default). The Business tab does not exist yet, so both notification toggles live here (PRD §5.9) |
-| AI replies | **Phase 12 (agreed 2026-11-20), §18.2.** User client `update` on `business_ai_settings` (column grants, DB.md §8.3), validated with `aiSettingsSchema` in `lib/validation.ts`. One form, one Save. The switch is disabled with a hint while any of About, Services, Estimated prices or Working hours is empty (the DB check `business_ai_settings_required_when_enabled` is the backstop and its error is mapped to the same hint). Delay `Select` (5 min … 4 hours), follow-ups `Select` (None / 1 / 2), eight `Textarea`s with 2,000-character counters. Under the switch, while it is on: "Turning this off cancels {n} scheduled AI messages." A **Try it** card generates a preview without saving or sending |
 | Integration | Read-only: each source's name, allowed origins, key (with a copy button), and the HTML/JS snippets from §7.5 built with `NEXT_PUBLIC_APP_URL` |
 | Account | `profiles.full_name`; email change via `auth.updateUser({ email })`; password change via `auth.updateUser({ password })` |
 
-**Tab bar (agreed 2026-11-08):** `app/(app)/settings/layout.tsx` shows the "Settings" heading and a tab bar with only the tabs that exist (Account and Email for now; Phase 12 adds "AI replies"). Each tab is a link; the active one comes from `usePathname()`. The sidebar's Settings link still opens `/settings/account`.
+**Tab bar (agreed 2026-11-08):** `app/(app)/settings/layout.tsx` shows the "Settings" heading and a tab bar with only the tabs that exist (Account and Email for now). Each tab is a link; the active one comes from `usePathname()`. The sidebar's Settings link still opens `/settings/account`.
 
 ### 11.6 Admin area (`/admin`)
 - `app/admin/layout.tsx` calls `requirePlatformAdmin()`; every admin action calls it again.
@@ -1004,7 +1004,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | 9 | Polish and launch: responsive and empty/loading/error states, landing page, prod project, Resend domain and SMTP, **receiving domain `inbound.<domain>` and the production webhook**, Vercel env, first admin | Full manual checklist passes on production |
 | 10 | **Follow-up replies** (agreed 2026-11-20): migration `follow_up_replies`; any number of replies with threading headers and the customer's latest message quoted; composer always present; chat-bubble thread with collapse; Last activity column, activity sorts and message count | Follow-up checklist items pass |
 | 11 | **Customer replies** (agreed 2026-11-20): migrations `customer_replied_event` and `inbound_replies`; reply address as Reply-To; webhook route and import pipeline; reopen, unread, auto-restore; "New" marker; customer-replied and misdirected-reply notifications; Email tab Notifications section without the Reply-to field; dashboard and list on `last_customer_message_at`; insert-only demo conversations; one real end-to-end test through a tunnel | Customer-reply checklist items pass |
-| 12 | **AI replies and follow-ups** (agreed 2026-11-20, built 2026-11-21 in dev; the production cron job is still to do, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; Settings → AI replies with Try it; the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
+| 12 | **AI replies and follow-ups** (agreed 2026-11-20, built 2026-11-21 in dev; the production cron job is still to do, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; the Automations page (AI replies with Try it); the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
 
 ---
 
@@ -1044,9 +1044,11 @@ stateDiagram-v2
 | Cancel button | cancels that job (`owner_cancelled`) | `cancel_ai_job` |
 | AI turned off | cancels all the business's pending jobs (`ai_turned_off`) | `on_ai_settings_disabled` |
 
-### 18.2 Settings → AI replies (`app/(app)/settings/ai/page.tsx`)
+### 18.2 Automations → AI replies (`app/(app)/automations/page.tsx`)
+- **Page:** a sidebar item after Inquiries. The "Automations" heading is in the static shell; the form (`components/app/automations/ai-settings-form.tsx`) and the Try it card (`ai-preview-card.tsx`) stream in behind Suspense.
+- **Form:** one form, one Save. The on/off switch sits on the card title's row, 32px to the right of the title "AI replies", which labels it (no separate switch label or help text). The switch is disabled with a hint while any of About, Services, Estimated prices or Working hours is empty (the DB check `business_ai_settings_required_when_enabled` is the backstop and its error is mapped to the same hint). Delay `Select` (5 min … 4 hours), follow-ups `Select` (None / 1 / 2), eight `Textarea`s with 1,000-character counters (`AI_FIELD_MAX_LENGTH`). Under the card description, while AI is on: "Turning this off cancels {n} scheduled AI messages."
 - **Read:** the business's `business_ai_settings` row (user client, RLS) and the count of its `scheduled` / `running` jobs for the "Turning this off cancels {n}…" note.
-- **Save:** server action `saveAiSettings` in `lib/actions/ai.ts`: `requireBusiness()`, `aiSettingsSchema` (zod: delay in the allowed list, follow-ups 0–2, each text ≤ 2,000 characters, the four required fields non-blank when `enabled`), user-client `update`, `refresh()`, toast (PRD SET-3, AI-1 to AI-5).
+- **Save:** server action `saveAiSettings` in `lib/actions/ai.ts`: `requireBusiness()`, `aiSettingsSchema` (zod: delay in the allowed list, follow-ups 0–2, each text ≤ 1,000 characters, the four required fields non-blank when `enabled`), user-client `update`, `refresh()`, toast (PRD SET-3, AI-1 to AI-5).
 - **Try it:** server action `previewAiReply({ settings, sample })`, where `settings` are the form's **current values** (saved or not) and `sample` is a subject and message (a ready-made example is prefilled). It calls the same `generateAiMessage()` as the runner (§18.5) for a `reply`, and returns the text or the skip reason. Nothing is stored or sent. Limited with `check_rate_limit('ai-preview:{business_id}', AI_PREVIEW_LIMIT, 3600)`.
 
 ### 18.3 Scheduling and cancellation
@@ -1087,7 +1089,7 @@ Logs carry ids and outcome codes only, never addresses, inquiry text or AI text 
 - **Cost:** roughly 2–3 cents per AI message at current Opus 5.5 prices; the daily limit bounds it per business.
 
 ### 18.6 Conversation UI
-As in §11.4 (AI in the conversation): violet AI bubbles on the owner side, "Sent by AI" / "Follow-up n by AI" status lines, no Retry on failed AI messages, the scheduled row with Cancel, and chips for skipped, cancelled and failed jobs. Strings live under `en.inquiries.detail.timeline.ai` and `en.settings.ai`.
+As in §11.4 (AI in the conversation): violet AI bubbles on the owner side, "Sent by AI" / "Follow-up n by AI" status lines, no Retry on failed AI messages, the scheduled row with Cancel, and chips for skipped, cancelled and failed jobs. Strings live under `en.inquiries.detail.timeline.ai` and `en.automations.ai`.
 
 ### 18.7 Testing in development
 - **No cron in dev** (the database can't reach `localhost`). `scripts/run-ai-jobs.ts` (`npm run ai:run`) POSTs to `http://localhost:3000/api/cron/ai-jobs` with `CRON_SECRET`:

@@ -7,7 +7,7 @@ const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
 // Path prefixes that need a signed-in user. This is an optimistic check only:
 // real authorization happens in the DAL (lib/dal.ts) on every page, action and route.
-const PROTECTED_PREFIXES = ["/dashboard", "/inquiries", "/settings", "/admin"];
+const PROTECTED_PREFIXES = ["/dashboard", "/inquiries", "/automations", "/settings", "/admin"];
 
 const isProtected = (pathname: string) =>
   PROTECTED_PREFIXES.some(

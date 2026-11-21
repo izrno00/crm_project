@@ -292,16 +292,16 @@ describe("aiSettingsSchema", () => {
     expect(aiSettingsSchema.safeParse({ ...blank, enabled: false }).success).toBe(true);
   });
 
-  it("trims the texts, normalises Windows line breaks and allows 2,000 characters", () => {
+  it("trims the texts, normalises Windows line breaks and allows 1,000 characters", () => {
     const result = aiSettingsSchema.safeParse({ ...filled, faq: "  Q?\r\nA.  " });
     expect(result.data?.faq).toBe("Q?\nA.");
 
     // A browser posts textarea line breaks as CRLF; they count once, as stored.
-    const lines = "x\r\n".repeat(1000).trim();
+    const lines = "x\r\n".repeat(500).trim();
     expect(aiSettingsSchema.safeParse({ ...filled, about: lines }).success).toBe(true);
-    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2000) }).success).toBe(true);
-    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2001) }).success).toBe(false);
-    expect(aiSettingsSchema.safeParse({ ...filled, location: "a".repeat(2001) }).success).toBe(false);
+    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(1000) }).success).toBe(true);
+    expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(1001) }).success).toBe(false);
+    expect(aiSettingsSchema.safeParse({ ...filled, location: "a".repeat(1001) }).success).toBe(false);
   });
 });
 

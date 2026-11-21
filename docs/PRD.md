@@ -244,7 +244,6 @@ The dashboard shows the owner, at a glance, what needs attention.
 |---|---|
 | **Business** | Business name, business email, website, logo (optional image), timezone. |
 | **Email** | Sender name, sender address (**read-only**; managed by the administrator), signature (plain text; defaults to owner name and business name), "BCC me on replies" toggle (off by default). A note explains that customers' replies appear in Flowdesk; there is no reply-to field. A **Notifications** section has two toggles, both on by default and both sent to the business email: "Email me about new inquiries" (NOT-2) and "Email me when a customer replies" (NOT-4). |
-| **AI replies** | The AI replies switch, the reply delay, the number of follow-ups, the business information the AI uses, optional extra instructions, and a "Try it" preview. See §5.13. |
 | **Integration** | Read-only list of connected websites: name, allowed addresses, form key, active/inactive. Each has copy-paste HTML and JavaScript examples and setup instructions. |
 | **Account** | Owner name, login email (change with confirmation), password change. |
 
@@ -293,12 +292,12 @@ A minimal admin area, available only to platform administrators.
 
 The owner can let AI answer new inquiries for them. While AI replies are on, every new inquiry gets an AI-written reply after a delay the owner chooses, followed by up to two short follow-ups if the customer doesn't answer. The owner can always step in: a manual reply, marking the inquiry answered, or archiving it stops what the AI had scheduled.
 
-**Settings (Settings → AI replies)**
+**Settings (Automations page)**
 
 | ID | Requirement |
 |---|---|
-| AI-1 | A new **AI replies** settings tab holds everything below. It is saved with one Save button and shows a confirmation (SET-3). |
-| AI-2 | **Business information** for the AI, as free-text fields of up to 2,000 characters each. **Required:** About, Services, Estimated prices, Working hours. **Optional:** Location / service area, Contact phone / booking link, FAQ, and **Extra instructions** (for example "write friendly and short replies"). |
+| AI-1 | The **Automations** page, opened from the sidebar, holds everything below in an **AI replies** section. It is saved with one Save button and shows a confirmation (SET-3). |
+| AI-2 | **Business information** for the AI, as free-text fields of up to 1,000 characters each. **Required:** About, Services, Estimated prices, Working hours. **Optional:** Location / service area, Contact phone / booking link, FAQ, and **Extra instructions** (for example "write friendly and short replies"). |
 | AI-3 | **AI replies switch**, off by default. It can only be turned on when all four required fields are filled in; until then it is disabled with a hint saying which fields are missing. |
 | AI-4 | **Reply delay**: how long after an inquiry arrives the AI reply is sent: **5 min, 15 min, 30 min, 1 hour, 2 hours or 4 hours**. Default **30 min**. |
 | AI-5 | **Follow-ups**: **None, 1 or 2**. Default **1**. |
@@ -408,7 +407,7 @@ A failed reply does **not** make an inquiry Answered. A sent **AI** reply or fol
 3. When the administrator reactivates the business, everything works again with all data intact.
 
 ### 7.8 AI replies (owner and customer)
-1. The owner opens **Settings → AI replies**, fills in About, Services, Estimated prices and Working hours (and optionally the other fields and extra instructions), tries a sample inquiry with **Try it**, chooses the delay (e.g. 30 min) and the number of follow-ups (e.g. 1), turns **AI replies** on and saves.
+1. The owner opens **Automations**, fills in About, Services, Estimated prices and Working hours (and optionally the other fields and extra instructions), tries a sample inquiry with **Try it**, chooses the delay (e.g. 30 min) and the number of follow-ups (e.g. 1), turns **AI replies** on and saves.
 2. A visitor submits the contact form. The inquiry appears as **New** and **Unread**, the owner gets the new-inquiry email (if enabled), and the conversation shows "AI reply scheduled for 14:30" with a **Cancel** button.
 3. **If the owner does nothing,** at 14:30 the AI writes a reply in the customer's language and sends it. It appears in a violet bubble, "Sent by AI · 14:30", and the inquiry becomes **Answered** (still unread). Follow-up 1 is scheduled for 48 hours later.
 4. **If the owner replies first,** the AI reply is cancelled ("AI reply cancelled: you replied"), and follow-up 1 is scheduled 48 hours after the owner's reply.
@@ -431,12 +430,13 @@ A failed reply does **not** make an inquiry Answered. A sent **AI** reply or fol
 | Dashboard | Owner | Stats, chart, recent inquiries, needs attention, activity feed |
 | Inquiries | Owner | Table with filter, search, sort and pagination |
 | Inquiry detail | Owner | Customer info, status, the conversation as a chat thread (original inquiry, replies both ways), reply composer, actions |
-| Settings (Business, Email, AI replies, Integration, Account tabs) | Owner | Manage business, email, AI replies, integration info and account |
+| Automations | Owner | AI replies: switch, delay, follow-ups, business information for the AI, and "Try it" |
+| Settings (Business, Email, Integration, Account tabs) | Owner | Manage business, email, integration info and account |
 | Admin: businesses | Administrator | List of all businesses |
 | Admin: create business | Administrator | Onboard a new business and invite its owner |
 | Admin: business detail | Administrator | Edit configuration, connected websites, sender identity, status; resend invitation |
 
-Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count) and Settings, plus the account menu (with sign out) and a light/dark theme switch. On small screens the sidebar collapses into a menu.
+Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count), Automations and Settings, plus the account menu (with sign out) and a light/dark theme switch. On small screens the sidebar collapses into a menu.
 
 ---
 

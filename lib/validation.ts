@@ -137,10 +137,10 @@ export const emailSettingsSchema = z.object({
   notifyCustomerReply: z.boolean(),
 });
 
-// Settings → AI replies (PRD AI-1 to AI-5, Tech.md §18.2). The texts are trimmed and their Windows
-// line breaks normalised first, so the length matches what is stored (DB.md §5.12 checks
-// char_length <= 2000). The four required fields must be filled only while AI replies are on; the
-// database check `business_ai_settings_required_when_enabled` is the backstop.
+// Automations → AI replies (PRD AI-1 to AI-5, Tech.md §18.2). The texts are trimmed and their Windows
+// line breaks normalised first, so the length matches what is stored (AI_FIELD_MAX_LENGTH; the
+// DB.md §5.12 check allows up to 2,000). The four required fields must be filled only while AI
+// replies are on; the database check `business_ai_settings_required_when_enabled` is the backstop.
 const aiText = z
   .string()
   .transform(normalizeNewlines)

@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { RiDashboardLine, RiInboxLine, RiSettings3Line } from "@remixicon/react";
+import { RiDashboardLine, RiFlashlightLine, RiInboxLine, RiSettings3Line } from "@remixicon/react";
 import { NavMain, NavMenu, type NavItem } from "@/components/app/nav-main";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UserMenu, UserMenuSkeleton } from "@/components/app/user-menu";
@@ -37,6 +37,12 @@ export function AppSidebar() {
           <UnreadBadge />
         </Suspense>
       ),
+    },
+    {
+      href: "/automations",
+      label: en.nav.automations,
+      icon: <RiFlashlightLine />,
+      prefix: "/automations",
     },
     {
       href: "/settings/account",

@@ -11,8 +11,9 @@ export type AiReplyDelay = (typeof AI_REPLY_DELAYS)[number];
 export const AI_FOLLOW_UP_COUNTS = [0, 1, 2] as const;
 export type AiFollowUpCount = (typeof AI_FOLLOW_UP_COUNTS)[number];
 
-/** The longest a business information field can be (PRD AI-2, DB.md §5.12). */
-export const AI_FIELD_MAX_LENGTH = 2000;
+/** The longest a business information field can be (PRD AI-2). The database check allows 2,000
+ *  (DB.md §5.12), so it stays a backstop above this limit. */
+export const AI_FIELD_MAX_LENGTH = 1000;
 
 /** The fields that must be filled before AI replies can be turned on (PRD AI-2, AI-3). */
 export const AI_REQUIRED_FIELDS = ["about", "services", "prices", "workingHours"] as const;

@@ -1,17 +1,22 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AiSettingsForm } from "@/components/settings/ai-settings-form";
+import { AiSettingsForm } from "@/components/app/automations/ai-settings-form";
 import { aiBusinessInfoFromRow } from "@/lib/ai/settings";
 import { requireBusiness } from "@/lib/dal";
+import { en } from "@/lib/strings/en";
 
-export const metadata: Metadata = { title: "AI replies settings" };
+export const metadata: Metadata = { title: "Automations" };
 
-// The AI replies settings tab (PRD AI-1 to AI-7, Tech.md §11.5 and §18.2).
-export default function AiSettingsPage() {
+// The Automations page (PRD AI-1 to AI-7, Tech.md §18.2). The heading is part of the static
+// shell; the AI replies settings read the session and stream in behind their own boundary.
+export default function AutomationsPage() {
   return (
-    <Suspense fallback={<div className="h-[60rem] animate-pulse rounded-4xl bg-muted" aria-hidden="true" />}>
-      <AiSettingsContent />
-    </Suspense>
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+      <h1 className="font-heading text-3xl font-medium">{en.automations.title}</h1>
+      <Suspense fallback={<div className="h-[60rem] animate-pulse rounded-4xl bg-muted" aria-hidden="true" />}>
+        <AiSettingsContent />
+      </Suspense>
+    </div>
   );
 }
 

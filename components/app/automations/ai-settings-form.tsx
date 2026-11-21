@@ -3,12 +3,11 @@
 import { startTransition, useActionState, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "@/components/auth/submit-button";
-import { AiPreviewCard } from "@/components/settings/ai-preview-card";
+import { AiPreviewCard } from "@/components/app/automations/ai-preview-card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
@@ -33,7 +32,7 @@ import {
 } from "@/lib/ai/settings";
 import { en } from "@/lib/strings/en";
 
-const t = en.settings.ai;
+const t = en.automations.ai;
 
 export type AiSettingsValues = AiBusinessInfo & {
   enabled: boolean;
@@ -84,7 +83,7 @@ type Props = {
   pendingJobs: number;
 };
 
-// Settings → AI replies (PRD AI-1 to AI-7, Tech.md §11.5 and §18.2). Every field is controlled,
+// Automations → AI replies (PRD AI-1 to AI-7, Tech.md §18.2). Every field is controlled,
 // because the switch's enabled state and the character counters follow what is typed. One Save
 // button posts everything; after a save the stored (trimmed) values come back and replace the
 // typed ones, and after a failed save the typed values simply stay.
@@ -130,8 +129,26 @@ export function AiSettingsForm({ defaults, pendingJobs }: Props) {
     <>
       <Card>
         <CardHeader>
-          <CardTitle>{t.cardTitle}</CardTitle>
+          {/* The switch sits on the title's row, 32px to its right; the title is also its label. It
+              only changes state; the hidden "enabled" input inside the form posts the value. */}
+          <div className="flex items-center gap-8">
+            <CardTitle id={`${id}-title`}>{t.cardTitle}</CardTitle>
+            <Switch
+              id={`${id}-enabled`}
+              checked={values.enabled}
+              onCheckedChange={(checked) => set("enabled", checked)}
+              disabled={switchDisabled}
+              aria-labelledby={`${id}-title`}
+              aria-describedby={missingHint ? `${id}-enabled-missing` : undefined}
+            />
+          </div>
           <CardDescription>{t.cardDescription}</CardDescription>
+          {missingHint ? (
+            <p id={`${id}-enabled-missing`} className="text-sm">
+              {missingHint}
+            </p>
+          ) : null}
+          {values.enabled && pendingJobs > 0 ? <p className="text-sm">{t.cancelNote(pendingJobs)}</p> : null}
         </CardHeader>
         <CardContent>
           {/* Submitted from onSubmit inside a transition rather than with `action`, so React doesn't
@@ -154,28 +171,7 @@ export function AiSettingsForm({ defaults, pendingJobs }: Props) {
             ) : null}
 
             <FieldGroup>
-              <Field orientation="horizontal" data-disabled={switchDisabled || undefined}>
-                <Switch
-                  id={`${id}-enabled`}
-                  checked={values.enabled}
-                  onCheckedChange={(checked) => set("enabled", checked)}
-                  disabled={switchDisabled}
-                  aria-describedby={`${id}-enabled-help${missingHint ? ` ${id}-enabled-missing` : ""}`}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor={`${id}-enabled`}>{t.enabled}</FieldLabel>
-                  <FieldDescription id={`${id}-enabled-help`}>{t.enabledHelp}</FieldDescription>
-                  {missingHint ? (
-                    <FieldDescription id={`${id}-enabled-missing`} className="text-foreground">
-                      {missingHint}
-                    </FieldDescription>
-                  ) : null}
-                  {values.enabled && pendingJobs > 0 ? (
-                    <FieldDescription className="text-foreground">{t.cancelNote(pendingJobs)}</FieldDescription>
-                  ) : null}
-                </FieldContent>
-                <input type="hidden" name="enabled" value={values.enabled ? "on" : "off"} />
-              </Field>
+              <input type="hidden" name="enabled" value={values.enabled ? "on" : "off"} />
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <ChoiceField
@@ -287,7 +283,7 @@ function ChoiceField({
   );
 }
 
-// A business information textarea with its 2,000-character counter (Tech.md §11.5).
+// A business information textarea with its 1,000-character counter (Tech.md §18.2).
 function TextAreaField({
   id,
   name,

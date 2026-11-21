@@ -17,11 +17,11 @@ import { en } from "@/lib/strings/en";
 import type { ActionResult, ActionState } from "@/lib/actions/types";
 import { createAdminClient } from "@/utils/supabase/admin";
 
-// AI replies actions (PRD §5.13, Tech.md §18.2). Like the other settings actions, each one calls
+// AI replies actions (PRD §5.13, Tech.md §18.2). Like the settings actions, each one calls
 // the DAL itself and writes with the owner's own client: Row Level Security limits it to their
 // business, and the column grants (DB.md §8.3) to the fields an owner may change.
 
-const t = en.settings.ai;
+const t = en.automations.ai;
 
 const TEXT_FIELDS = [...AI_REQUIRED_FIELDS, ...AI_OPTIONAL_FIELDS] as const;
 
@@ -89,7 +89,7 @@ export async function saveAiSettings(_prev: ActionState, formData: FormData): Pr
     };
   }
   if (error || !data?.length) {
-    console.error("[settings/ai] save failed", { businessId: business.id, code: error?.code ?? "no_row" });
+    console.error("[automations] save failed", { businessId: business.id, code: error?.code ?? "no_row" });
     return { ok: false, message: t.errors.generic, values };
   }
 
@@ -144,11 +144,11 @@ export async function previewAiReply(input: unknown): Promise<AiPreviewResult> {
     p_window_seconds: PREVIEW_WINDOW_SECONDS,
   });
   if (limitError) {
-    console.error("[settings/ai] preview rate limit failed", { businessId: business.id, code: limitError.code });
+    console.error("[automations] preview rate limit failed", { businessId: business.id, code: limitError.code });
     return { ok: false, error: t.errors.generic };
   }
   if (allowed === false) {
-    console.info("[settings/ai] preview limited", { businessId: business.id });
+    console.info("[automations] preview limited", { businessId: business.id });
     return { ok: false, error: p.limit };
   }
 
@@ -164,7 +164,7 @@ export async function previewAiReply(input: unknown): Promise<AiPreviewResult> {
       now,
       logIds: { businessId: business.id },
     });
-    console.info("[settings/ai] preview", { businessId: business.id, outcome: outcome.kind });
+    console.info("[automations] preview", { businessId: business.id, outcome: outcome.kind });
     switch (outcome.kind) {
       case "reply":
         return { ok: true, kind: "reply", body: outcome.body };
@@ -175,7 +175,7 @@ export async function previewAiReply(input: unknown): Promise<AiPreviewResult> {
     }
   } catch (error) {
     const code = error instanceof AiGenerationError ? error.code : "unexpected";
-    console.error("[settings/ai] preview failed", { businessId: business.id, code });
+    console.error("[automations] preview failed", { businessId: business.id, code });
     return { ok: false, error: describeAiError(error instanceof AiGenerationError ? error.message : null) };
   }
 }

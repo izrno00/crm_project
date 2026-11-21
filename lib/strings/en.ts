@@ -133,6 +133,7 @@ export const en = {
   nav: {
     dashboard: "Dashboard",
     inquiries: "Inquiries",
+    automations: "Automations",
     settings: "Settings",
     toggleTheme: "Toggle theme",
     openMenu: "Account menu",
@@ -547,7 +548,6 @@ export const en = {
       label: "Settings sections",
       account: "Account",
       email: "Email",
-      ai: "AI replies",
     },
     email: {
       title: "Email",
@@ -572,15 +572,16 @@ export const en = {
         generic: "Something went wrong. Please try again.",
       },
     },
-    // Settings → AI replies (PRD AI-1 to AI-7, Tech.md §18.2).
+  },
+
+  // The Automations page (PRD §5.13, Tech.md §18.2).
+  automations: {
+    title: "Automations",
+    // AI replies (PRD AI-1 to AI-7, Tech.md §18.2).
     ai: {
-      title: "AI replies",
       cardTitle: "AI replies",
       cardDescription:
         "Let AI answer new inquiries for you, using your business information, and follow up when the customer doesn't answer.",
-      enabled: "AI replies",
-      enabledHelp:
-        "New inquiries that arrive while this is on get a reply written by AI. Inquiries that arrived earlier stay with you.",
       // PRD AI-3: names the required fields that are still empty.
       missingHint: (labels: readonly string[]) =>
         `To turn on AI replies, fill in ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(labels)}.`,

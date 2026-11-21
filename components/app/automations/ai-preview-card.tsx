@@ -13,7 +13,7 @@ import { previewAiReply, type AiPreviewResult } from "@/lib/actions/ai";
 import { missingRequiredFields, type AiBusinessInfo } from "@/lib/ai/settings";
 import { en } from "@/lib/strings/en";
 
-const t = en.settings.ai;
+const t = en.automations.ai;
 const p = t.preview;
 
 // "Try it" (PRD AI-6, Tech.md §18.2). It sends the business information currently in the settings
