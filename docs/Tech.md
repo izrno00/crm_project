@@ -1132,7 +1132,7 @@ The public marketing page at `/` and two placeholder legal pages (PRD §5.14, LA
 | `components/landing/header-actions.tsx` | Async server component: `getSession()` from `lib/dal.ts`. Signed in → "Go to dashboard" to `await getHomePath(session)` (LAND-4). Signed out → `GuestActions` (Login, Get started, both to `/login`) |
 | `components/landing/screenshot.tsx` | `next/image` of a static import from `public/landing/`, in a rounded, bordered frame. Only the hero image is preloaded |
 | `components/landing/section-heading.tsx` | h2 + lead, shared by every section (no eyebrow, user decision 2026-11-21) |
-| `components/landing/*.tsx` | One file per section: `hero`, `value-cards` (+ `value-graphics`, `value-column-motion`, `iso.ts`), `features` (+ `feature-nav`, the client-side sticky list), `ai-limits` (+ `limits-graphics`, `ai-flow`), `site-header` (+ `header-shell`), `site-footer` (+ `reveal-once`), `pricing`, `faq`, `site-footer` |
+| `components/landing/*.tsx` | One file per section: `hero`, `value-cards` (+ `value-graphics`, `value-column-motion`, `iso.ts`), `features` (+ `feature-nav`, the client-side sticky list), `ai-limits` (+ `limits-graphics`, `ai-flow`), `site-header` (+ `header-shell`), `site-footer`, `pricing`, `faq`, `site-footer` |
 | `components/ui/accordion.tsx` | shadcn Accordion (added with the shadcn CLI, `base-luma` preset) for the FAQ |
 | `components/landing/marketing-theme.ts` | Loads Geist and exports `marketingScope` (`data-force-light` plus the Geist classes), spread on the shell's wrapper and on the mobile menu's `SheetContent` |
 | `app/globals.css` | The forced light theme (§19.3) and the `.reveal` utility. `app/layout.tsx` and its `ThemeProvider` are unchanged |
@@ -1179,8 +1179,6 @@ The public marketing page at `/` and two placeholder legal pages (PRD §5.14, LA
     - Under reduced motion the jump is instant.
     - Not `scroll-behavior: smooth` on `<html>`: Next 16 no longer resets that during route changes, so the whole app's navigation would animate.
     - The pinned heading can't use its own `view()` (it doesn't move while pinned), so `.curtain-top` names `--curtain`, `.curtain-scope` (a wrapper in `app/page.tsx`) shares it via `timeline-scope`, and `.curtain-focus` runs on `exit 55%–95%`.
-  - **Footer wordmark:** an `@container` wrapper whose centred, text-only "Flowdesk" uses `font-size: 19.09cqw` (the size measured when it still carried the logo mark), so it scales with the container. The text itself is read by screen readers.
-  - **`RevealOnce`** (client, reusable): server-rendered with no state, so content is visible without JS. With motion allowed, an IntersectionObserver marks it `armed` (items hidden) while off screen and `shown` on arrival. `.reveal-once-item` then plays the `hero-in` keyframes with `--hero-blur` / `--hero-rise` / `--reveal-delay`.
   - **Diagram:** SVG paths drawn in 560 × 420 coordinates, cropped to x 40–520. Each path has a dim base line and a `pathLength="100"` pulse dash (`10 300`) animated from 10 to −100. Nodes are HTML positioned in %, so the labels stay readable at any width.
 
 ### 19.4 Screenshots: the demo business and how they are captured

@@ -2,7 +2,6 @@ import Link from "next/link";
 import { RiArrowRightLine } from "@remixicon/react";
 import { buttonVariants } from "@/components/ui/button";
 import { Container } from "@/components/landing/marketing-shell";
-import { RevealOnce } from "@/components/landing/reveal-once";
 import { en } from "@/lib/strings/en";
 import { cn } from "@/lib/utils";
 
@@ -18,9 +17,8 @@ const productLinks = [
 const focusRing = "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30";
 
 // The public pages' footer (PRD LAND-10, docs/ui-rules.md): dark, like the AI section. Tagline and
-// "Get started" on the left, Product and Contact columns, then a wordmark that spans the whole
-// container width, then a bottom bar with the copyright and the legal links. The header stays light
-// over it (no data-header-tone).
+// "Get started" on the left, Product and Contact columns, then a bottom bar with the copyright and
+// the legal links. The header stays light over it (no data-header-tone).
 export function SiteFooter() {
   return (
     <footer className="landing-dark relative bg-background text-foreground">
@@ -63,19 +61,7 @@ export function SiteFooter() {
           </FooterColumn>
         </div>
 
-        {/* The wordmark: "Flow" white + "desk" muted, text only, centred. Same size as before the
-            logo mark was removed (font-size in cqw, so it scales with the container); it comes into
-            focus once when scrolled to. */}
-        <RevealOnce className="@container mt-16 md:mt-24">
-          <p className="footer-wordmark flex justify-center leading-none font-semibold tracking-[-0.045em] whitespace-nowrap">
-            <span className="reveal-once-item">
-              <span className="text-foreground">Flow</span>
-              <span className="text-muted-foreground">desk</span>
-            </span>
-          </p>
-        </RevealOnce>
-
-        <div className="mt-10 flex flex-col gap-4 border-t py-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between md:mt-14">
+        <div className="mt-16 flex flex-col gap-4 border-t py-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between md:mt-24">
           <p>{t.copyright}</p>
           <p className="flex items-center gap-2">
             <Link href="/privacy" className={cn(focusRing, "transition-colors hover:text-foreground")}>

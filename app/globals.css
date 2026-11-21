@@ -323,26 +323,6 @@
   }
 }
 
-/* Footer wordmark: "Flowdesk" in text only, centred. The font size is a fixed share of the
-   container width (cqw), so it scales with the screen. It keeps the size it had when it also
-   carried the logo mark (then sized to fill the full width); without the mark it is narrower. */
-.footer-wordmark {
-  font-size: 19.09cqw;
-}
-
-/* RevealOnce (components/landing/reveal-once.tsx): hidden once armed off screen, then each item
-   comes into focus from a strong blur and a small rise, `--reveal-delay` apart. */
-.reveal-once[data-reveal="armed"] .reveal-once-item {
-  opacity: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .reveal-once[data-reveal="shown"] .reveal-once-item {
-    --hero-blur: 24px;
-    --hero-rise: 16px;
-    animation: hero-in 1400ms cubic-bezier(0.25, 1, 0.5, 1) var(--reveal-delay, 0ms) both;
-  }
-}
-
 /* The curtain: the dark AI section names a view timeline that the page wrapper shares
    (`timeline-scope`), so the pinned Pricing heading can come into focus while the dark section's
    bottom edge lifts past it (its "exit" range). */
