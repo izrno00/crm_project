@@ -1,36 +1,41 @@
-import { RiInboxArchiveLine, RiListCheck3, RiReplyLine } from "@remixicon/react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Container } from "@/components/landing/marketing-shell";
-import { SectionHeading } from "@/components/landing/section-heading";
+import { ValueColumnMotion } from "@/components/landing/value-column-motion";
+import { CaptureGraphic, FollowUpGraphic, OrganizeGraphic } from "@/components/landing/value-graphics";
 import { en } from "@/lib/strings/en";
 
 const t = en.landing.value;
 
-const cards = [
-  { ...t.cards.capture, icon: RiInboxArchiveLine },
-  { ...t.cards.organize, icon: RiListCheck3 },
-  { ...t.cards.followUp, icon: RiReplyLine },
+const columns = [
+  { ...t.cards.capture, Graphic: CaptureGraphic },
+  { ...t.cards.organize, Graphic: OrganizeGraphic },
+  { ...t.cards.followUp, Graphic: FollowUpGraphic },
 ];
 
+// The value section: a left-aligned two-tone heading, then three columns split by thin lines, each
+// with a numbered isometric drawing that tilts toward the cursor (docs/ui-rules.md).
 export function ValueCards() {
   return (
     <section aria-labelledby="value-title" className="border-y bg-muted/40 py-20 md:py-28">
       <Container>
-        <SectionHeading id="value-title" title={t.title} />
-        <ul className="mt-12 grid gap-4 md:grid-cols-3 md:gap-6">
-          {cards.map(({ title, body, icon: Icon }) => (
-            <li key={title} className="reveal">
-              <Card className="h-full rounded-xl shadow-none ring-border transition-colors hover:ring-foreground/15">
-                <CardHeader className="gap-4">
-                  <span className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    <Icon className="size-5" aria-hidden="true" />
-                  </span>
-                  <CardTitle className="text-lg font-semibold">{title}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-base text-pretty text-muted-foreground">{body}</p>
-                </CardContent>
-              </Card>
+        <h2
+          id="value-title"
+          className="text-3xl leading-[1.1] font-medium tracking-tight text-pretty md:text-5xl"
+        >
+          {t.titleLead} <span className="text-muted-foreground">{t.titleRest}</span>
+        </h2>
+        <ul className="mt-14 grid divide-y md:mt-20 md:grid-cols-3 md:divide-x md:divide-y-0">
+          {columns.map(({ title, body, Graphic }, i) => (
+            <li key={title} className="reveal py-10 first:pt-0 last:pb-0 md:px-8 md:py-0 md:first:pl-0 md:last:pr-0">
+              <ValueColumnMotion className="flex h-full flex-col">
+                <span className="font-mono text-xs tracking-widest text-muted-foreground">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <div className="mt-6 flex h-60 items-center justify-center">
+                  <Graphic />
+                </div>
+                <h3 className="mt-8 text-base font-semibold">{title}</h3>
+                <p className="mt-2 text-base text-pretty text-muted-foreground">{body}</p>
+              </ValueColumnMotion>
             </li>
           ))}
         </ul>

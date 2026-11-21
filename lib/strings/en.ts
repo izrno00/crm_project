@@ -731,12 +731,12 @@ export const en = {
       product: "Product",
       features: "Features",
       pricing: "Pricing",
+      faq: "FAQ",
       openMenu: "Open menu",
       menuTitle: "Menu",
       home: "Flowdesk home",
     },
     actions: {
-      login: "Log in",
       getStarted: "Get started",
       goToDashboard: "Go to dashboard",
       exploreProduct: "Explore the product",
@@ -748,7 +748,10 @@ export const en = {
         "The Flowdesk dashboard: inquiry counts, a chart of inquiries received this week, and the inquiries that need an answer.",
     },
     value: {
-      title: "Everything you need to stay on top of your inquiries.",
+      // One h2: the first sentence in the foreground colour, the rest muted.
+      titleLead: "Never lose another inquiry.",
+      titleRest:
+        "Every website form lands in one workspace, so you always know who is waiting for an answer and can follow up before they move on.",
       cards: {
         capture: {
           title: "Capture",
@@ -764,51 +767,73 @@ export const en = {
         },
       },
     },
+    // The merged features section: a badge, a two-tone heading, then a scroll-highlighted list of
+    // four features. Each panel's text is one sentence in the foreground colour, then the rest muted.
     features: {
-      tracking: {
-        title: "Know exactly what still needs an answer.",
-        body: "Every form submission lands in one list with a clear status (New, Awaiting response or Answered), so nothing waits unseen.",
-        points: [
-          "Works with any website form: WordPress, plain HTML or custom code",
-          "Search, filter and see which website each inquiry came from",
-          "Returning customers are recognised by their email",
-        ],
-        screenshotAlt:
-          "The Flowdesk inquiry list: each inquiry's status, customer, subject, website and last activity, with unread ones highlighted.",
-      },
-      conversations: {
-        title: "Reply from Flowdesk. Customers answer from their inbox.",
-        body: "Replies go out by email with your business name and signature. When the customer answers, their reply appears in the same conversation.",
-        points: [
-          "One conversation per inquiry, from first message to last",
-          "Emails thread together in your customer's mail client",
-          "Get notified when a new inquiry or reply arrives",
-        ],
-        screenshotAlt:
-          "A Flowdesk conversation: the customer's inquiry, the business's reply, the customer's answer by email and a second reply.",
+      badge: "Features",
+      titleLead: "One workspace for every inquiry.",
+      titleRest:
+        "Capture it, answer it by email and let AI follow up, so every potential customer hears back while they're still interested.",
+      listLabel: "Features",
+      items: {
+        tracking: {
+          label: "Track inquiries",
+          lead: "Know exactly what still needs an answer.",
+          rest: "Every form submission lands in one list with a clear status, so nothing waits unseen.",
+          screenshotAlt:
+            "The Flowdesk inquiry list: each inquiry's status, customer, subject, website and last activity, with unread ones highlighted.",
+        },
+        email: {
+          label: "Reply by email",
+          lead: "Reply from Flowdesk. Customers answer from their inbox.",
+          rest: "Replies go out with your business name, and their answers land in the same conversation.",
+          screenshotAlt:
+            "A Flowdesk conversation: the customer's inquiry, the business's reply, the customer's answer by email and a second reply.",
+        },
+        aiReplies: {
+          label: "AI replies",
+          lead: "Let AI write the first reply.",
+          rest: "Add your services, estimated prices and working hours, choose how soon it replies, and try it on a sample inquiry first.",
+          screenshotAlt:
+            "The Flowdesk Automations page: the AI replies switch, the reply delay, the number of follow-ups and the business information for the AI.",
+        },
+        followUps: {
+          label: "Smart follow-ups",
+          lead: "Follow-ups that know when to stop.",
+          rest: "Up to two short check-ins, 48 hours apart, that stop the moment the customer replies.",
+          screenshotAlt:
+            "A Flowdesk conversation with a reply sent by AI, shown in violet, and the next AI follow-up scheduled with a Cancel button.",
+        },
       },
     },
+    // The dark AI section: what the AI will and won't do (PRD AI-15 to AI-19), then how it handles an
+    // inquiry (PRD §5.13).
     ai: {
-      title: "Answer every inquiry in minutes, even when you're busy.",
-      lead: "Flowdesk's AI writes the first reply from the information you give it, and follows up if the customer goes quiet. You stay in control.",
-      setup: {
-        title: "Tell it about your business",
-        body: "Add your services, estimated prices and working hours, and choose how soon the AI replies. Try it on a sample inquiry before you turn it on.",
-        screenshotAlt:
-          "The Flowdesk Automations page: the AI replies switch, the reply delay, the number of follow-ups and the business information for the AI.",
+      kicker: "Flowdesk AI is",
+      title: "Built to know its limits.",
+      items: {
+        facts: { title: "Sticks to the facts.", body: "Answers only from your business information." },
+        prices: { title: "Estimates, never promises.", body: "Quotes only your estimated prices, clearly marked." },
+        skips: { title: "Knows when to step back.", body: "Leaves spam, complaints and sensitive requests to you." },
+        language: { title: "Speaks their language.", body: "Replies in your customer's language." },
       },
-      followUps: {
-        title: "Follow-ups that know when to stop",
-        body: "Up to two short check-ins, 48 hours apart, that stop the moment the customer replies. Marking an inquiry answered or archiving it cancels anything still scheduled, and you can cancel any scheduled message yourself.",
-        screenshotAlt:
-          "A Flowdesk conversation with a reply sent by AI, shown in violet, and the next AI follow-up scheduled with a Cancel button.",
-      },
-      limitsTitle: "Built to know its limits",
-      limits: {
-        facts: "Answers only from your business information",
-        prices: "Quotes only your estimated prices, clearly marked as estimates",
-        skips: "Skips spam, complaints and sensitive requests and leaves them to you",
-        language: "Replies in your customer's language",
+      flow: {
+        badge: "AI replies",
+        titleLead: "Every inquiry, handled the same careful way.",
+        titleRest: "It reads, checks what you've told it, and only then replies.",
+        stepsLabel: "How the AI handles an inquiry",
+        steps: [
+          { title: "Reads the inquiry", body: "Every new website inquiry, at any time of day." },
+          {
+            title: "Checks your business information",
+            body: "Your services, estimated prices and working hours. Nothing else.",
+          },
+          {
+            title: "Replies, or leaves it to you",
+            body: "A reply after your chosen delay, or a skip for spam, complaints and sensitive requests.",
+          },
+        ],
+        nodes: { inquiry: "New inquiry", info: "Your business info", reply: "Reply", leave: "Left to you" },
       },
     },
     pricing: {
@@ -892,7 +917,7 @@ export const en = {
       tagline: "One simple workspace for every website inquiry.",
       productTitle: "Product",
       contactTitle: "Contact",
-      legalTitle: "Legal",
+      emailLabel: "Email",
       links: { features: "Features", ai: "AI replies", pricing: "Pricing", faq: "FAQ" },
       copyright: "© 2026 Flowdesk",
     },

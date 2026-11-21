@@ -345,20 +345,20 @@ The public page at `/` introduces Flowdesk to business owners. It is a single ma
 
 | ID | Requirement |
 |---|---|
-| LAND-1 | **Sections, in order:** header; hero; value proposition (three cards: Capture, Organize, Follow up); features (**Inquiry tracking**, **Conversations**); AI replies (including follow-ups); pricing; FAQ; footer. |
-| LAND-2 | **Header:** the Flowdesk logo, same-page links **Product**, **Features** and **Pricing**, and on the right **Login** and **Get started**. On small screens the links move into a menu. |
-| LAND-3 | **Calls to action:** every "Get started" button and the Login link go to the **sign-in page**. There is no public sign-up (AUTH-1); a public demo account may come later. |
+| LAND-1 | **Sections, in order:** header; hero; value proposition (a two-tone heading and three columns: Capture, Organize, Follow up, each with an interactive line drawing); features (one section: **Track inquiries**, **Reply by email**, **AI replies**, **Smart follow-ups**, highlighted in a list as the visitor scrolls); AI limits (dark: "Built to know its limits." with four limits, then how the AI handles an inquiry in three steps); pricing; FAQ; footer. |
+| LAND-2 | **Header:** the Flowdesk logo, same-page links **Product**, **Features**, **Pricing** and **FAQ** (FAQ added 2026-11-22), and on the right **Get started** (LAND-3). On small screens the links move into a menu. |
+| LAND-3 | **Calls to action:** every "Get started" button goes to the **sign-in page**. The header shows only "Get started" when signed out (the separate "Log in" link was removed 2026-11-22, as it led to the same page). There is no public sign-up (AUTH-1); a public demo account may come later. |
 | LAND-4 | **Signed-in visitors** still see the landing page, but the header shows **"Go to dashboard"** instead of Login and Get started. It opens their home page (the dashboard, or the admin area for an administrator). |
 | LAND-5 | **Screenshots** are real screens of Flowdesk in the light theme, taken from the demo business "Sparkle Home Cleaning". They never show real people's names or email addresses, or development test data. |
 | LAND-6 | **Honest copy:** features and AI behaviour are described only as specified in §5.1–5.8 and §5.13. AI's limits (answers only from the business information, estimated prices only, skips what it shouldn't answer, writes in the customer's language) are presented as features. Anthropic is named only in the FAQ's privacy answer (PRIV-5). |
 | LAND-7 | **No social proof:** no customer logos, testimonials or usage numbers until real ones exist. |
 | LAND-8 | **Pricing is display-only:** three plans, **Starter $10/month** (everything except AI replies), **Pro $20/month** (everything) and **Pro yearly $200/year** ("2 months free"). There is no checkout, billing or plan enforcement in the app (billing stays out of scope, §10.2, §11.6). The yearly price is provisional. |
 | LAND-9 | **FAQ:** six questions in an expandable list: website compatibility, whether customers need an account, whether replies come from the business, whether AI is required, data sharing, and how to get access. |
-| LAND-10 | **Footer:** logo and tagline; product links (same-page); a contact email (placeholder `hello@flowdesk.app` until the domain exists, §12); links to **Privacy** (`/privacy`) and **Terms** (`/terms`); "© 2026 Flowdesk". |
+| LAND-10 | **Footer** (dark): tagline and a "Get started" button; product links (same-page); a contact email (placeholder `hello@flowdesk.app` until the domain exists, §12); a large logo + "Flowdesk" wordmark across the full width; links to **Privacy** (`/privacy`) and **Terms** (`/terms`); "© 2026 Flowdesk". |
 | LAND-11 | **Legal pages:** `/privacy` and `/terms` are public placeholder pages with a title, a "Last updated" date, a note that the full text is coming, and the contact email. |
 | LAND-12 | **Theme:** the public pages (`/`, `/privacy`, `/terms`) are always **light**, whatever the visitor's system or app theme. The app keeps its own light/dark setting. |
 | LAND-13 | **Logo:** a small Flowdesk mark plus the "Flowdesk" wordmark. The same logo replaces the text-only wordmark in the app sidebar and on the sign-in pages. |
-| LAND-14 | **Motion** is limited to hover transitions and a gentle fade-in of sections while scrolling, and is turned off when the visitor's device asks for reduced motion. |
+| LAND-14 | **Motion:** hover transitions, a gentle fade-in of sections while scrolling, and a slow, staggered entrance of the hero on load (title, text and buttons blur into focus one after another, then the screenshot fades in). More landing motion is added section by section (user decision 2026-11-21). All of it is turned off when the visitor's device asks for reduced motion. |
 
 ---
 

@@ -93,7 +93,10 @@
   --sidebar-ring: oklch(0.723 0.014 214.4);
 }
 
-.dark {
+/* A `.landing-dark` section inside the forced-light public pages gets the same dark tokens
+   (it out-ranks [data-force-light] by specificity). Used by the AI limits section. */
+.dark,
+[data-force-light] .landing-dark {
   --background: oklch(0.148 0.004 228.8);
   --foreground: oklch(0.987 0.002 197.1);
   --card: oklch(0.218 0.008 223.9);
@@ -169,4 +172,423 @@
       animation-range: entry 0% entry 40%;
     }
   }
+}
+
+/* Landing hero backdrop (ui-rules landing exception): white at the top, easing into a soft
+   primary tint at the bottom, with faint vertical pinstripes that fade in over the lower half.
+   Built only from the --primary token, so it follows the palette. Purely decorative. */
+.hero-backdrop {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 30%,
+    color-mix(in oklch, var(--primary) 5%, transparent) 60%,
+    color-mix(in oklch, var(--primary) 14%, transparent) 100%
+  );
+}
+.hero-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 7px,
+    color-mix(in oklch, var(--primary) 7%, transparent) 7px 8px
+  );
+  mask-image: linear-gradient(to bottom, transparent 40%, black 100%);
+}
+
+/* Landing hero entrance: each element comes into focus one after another. It fades in, rises and
+   un-blurs together, on a soft ease-out. Per element: --hero-delay, --hero-duration, --hero-rise
+   and --hero-blur (the screenshot sets 0px: it only fades and rises). Without motion, everything
+   is just there. */
+@keyframes hero-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--hero-rise, 8px));
+    filter: blur(var(--hero-blur, 10px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-in {
+    animation: hero-in var(--hero-duration, 1200ms) cubic-bezier(0.25, 1, 0.5, 1) var(--hero-delay, 0ms) both;
+  }
+}
+
+/* Landing AI limits section (dark). The glow runs from the palette's bright teal (dark
+   --sidebar-primary) into the AI violet (dark --ai). */
+[data-force-light] .landing-dark {
+  color-scheme: dark;
+  --glow-a: oklch(0.715 0.143 215.221);
+  --glow-b: oklch(0.7 0.2 295);
+}
+
+/* 1. The stage: faint pinstripes, a headline that comes into focus and a boundary line that draws
+   itself, both tied to the stage's scroll position (a named view timeline). Without scroll-driven
+   animations, or with reduced motion, the headline is sharp and the line fully drawn. */
+.limits-stage {
+  view-timeline-name: --limits-stage;
+}
+.limits-stripes {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 7px,
+    color-mix(in oklch, var(--foreground) 6%, transparent) 7px 8px
+  );
+  mask-image: radial-gradient(ellipse 65% 75% at 50% 45%, black, transparent);
+}
+/* No non-scaling-stroke here: it measures dashes in screen pixels, which breaks the pathLength = 1
+   dash and left a gap where the two halves should meet. */
+.limits-line {
+  fill: none;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  stroke-linecap: round;
+}
+@keyframes limits-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Streaks: a 1 px column on a stripe line (lines sit at 7 px + n × 8 px) whose ::before carries an
+   ~80 px soft white band. It starts hidden above the column and slides down past the bottom in the
+   first ~3 s of its period (a = 9 s, b = 12 s, c = 15 s). No streaks under reduced motion. */
+.limits-streak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  overflow: hidden;
+  left: var(--x);
+  left: calc(round(down, var(--x), 8px) + 7px);
+}
+.limits-streak::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent calc(100% - 5rem),
+    color-mix(in oklch, var(--foreground) 40%, transparent) calc(100% - 2.5rem),
+    transparent 100%
+  );
+  transform: translateY(-100%);
+}
+@keyframes limits-streak-a {
+  0% {
+    transform: translateY(-100%);
+  }
+  33.3%,
+  100% {
+    transform: translateY(5rem);
+  }
+}
+@keyframes limits-streak-b {
+  0% {
+    transform: translateY(-100%);
+  }
+  25%,
+  100% {
+    transform: translateY(5rem);
+  }
+}
+@keyframes limits-streak-c {
+  0% {
+    transform: translateY(-100%);
+  }
+  20%,
+  100% {
+    transform: translateY(5rem);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .limits-streak-a::before {
+    animation: limits-streak-a 9s linear var(--delay) infinite;
+  }
+  .limits-streak-b::before {
+    animation: limits-streak-b 12s linear var(--delay) infinite;
+  }
+  .limits-streak-c::before {
+    animation: limits-streak-c 15s linear var(--delay) infinite;
+  }
+}
+
+/* Footer wordmark: the logo mark + "Flowdesk" sized to exactly the container's content width.
+   The font size is a fixed share of the container width (cqw), measured once for Geist semibold
+   at this tracking, so it scales with the screen. The mark keeps the logo's own proportions. */
+.footer-wordmark {
+  font-size: 19.09cqw;
+}
+.footer-wordmark .footer-wordmark-mark {
+  font-size: inherit;
+  color: var(--glow-a);
+}
+.footer-wordmark .footer-wordmark-mark svg {
+  color: inherit;
+}
+
+/* RevealOnce (components/landing/reveal-once.tsx): hidden once armed off screen, then each item
+   comes into focus from a strong blur and a small rise, `--reveal-delay` apart. */
+.reveal-once[data-reveal="armed"] .reveal-once-item {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-once[data-reveal="shown"] .reveal-once-item {
+    --hero-blur: 24px;
+    --hero-rise: 16px;
+    animation: hero-in 1400ms cubic-bezier(0.25, 1, 0.5, 1) var(--reveal-delay, 0ms) both;
+  }
+}
+
+/* The curtain: the dark AI section names a view timeline that the page wrapper shares
+   (`timeline-scope`), so the pinned Pricing heading can come into focus while the dark section's
+   bottom edge lifts past it (its "exit" range). */
+.curtain-top {
+  view-timeline-name: --curtain;
+}
+.curtain-scope {
+  timeline-scope: --curtain;
+}
+@keyframes limits-focus {
+  from {
+    opacity: 0.1;
+    filter: blur(16px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .limits-line {
+      animation: limits-draw linear both;
+      animation-timeline: --limits-stage;
+      animation-range: cover 15% cover 50%;
+    }
+    .limits-headline {
+      animation: limits-focus linear both;
+      animation-timeline: --limits-stage;
+      animation-range: cover 5% cover 35%;
+    }
+    .curtain-focus {
+      animation: limits-focus linear both;
+      animation-timeline: --curtain;
+      animation-range: exit 55% exit 95%;
+    }
+  }
+}
+.iso .limits-accent {
+  stroke: var(--glow-b);
+}
+
+/* 3. "How the AI handles an inquiry": the steps' progress bar and the diagram's travelling pulses.
+   The bar fills over 5 s and its animationend advances the step, looping 1 → 2 → 3 → 1. It does not
+   pause on hover (that read as "stuck"); it only pauses while the block is off screen. With reduced
+   motion there is no bar animation, no auto-advance and no pulses. */
+.ai-step-bar {
+  transform-origin: left;
+}
+@keyframes ai-step {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.flow-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent);
+}
+.flow-line {
+  fill: none;
+  stroke: color-mix(in oklch, var(--foreground) 14%, transparent);
+  stroke-width: 1;
+  transition: stroke 400ms ease-out;
+}
+.flow-line[data-active] {
+  stroke: color-mix(in oklch, var(--foreground) 30%, transparent);
+}
+.flow-pulse {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 10 300;
+  stroke-dashoffset: 10;
+  opacity: 0.35;
+  transition: opacity 400ms ease-out;
+}
+.flow-pulse-a {
+  stroke: var(--glow-a);
+}
+.flow-pulse-b {
+  stroke: var(--glow-b);
+}
+.flow-pulse[data-active] {
+  opacity: 1;
+}
+.flow-pulse-a[data-active] {
+  filter: drop-shadow(0 0 3px var(--glow-a));
+}
+.flow-pulse-b[data-active] {
+  filter: drop-shadow(0 0 3px var(--glow-b));
+}
+.flow-node {
+  transition:
+    border-color 400ms ease-out,
+    color 400ms ease-out,
+    box-shadow 400ms ease-out;
+}
+.flow-node[data-active] {
+  --tone: var(--glow-a);
+  border-color: color-mix(in oklch, var(--tone) 60%, transparent);
+  color: var(--foreground);
+  box-shadow: 0 0 24px color-mix(in oklch, var(--tone) 22%, transparent);
+}
+.flow-node[data-active][data-tone="b"] {
+  --tone: var(--glow-b);
+}
+@keyframes flow-pulse {
+  0% {
+    stroke-dashoffset: 10;
+  }
+  70%,
+  100% {
+    stroke-dashoffset: -100;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ai-step-bar {
+    animation: ai-step 5s linear forwards;
+  }
+  .ai-flow[data-paused] .ai-step-bar,
+  .ai-flow[data-paused] .flow-pulse {
+    animation-play-state: paused;
+  }
+  .flow-pulse {
+    animation: flow-pulse 3.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  }
+  .flow-pulse[data-active] {
+    animation-duration: 1.8s;
+  }
+}
+
+/* Landing features section: the light grey canvas behind each screenshot, with a faint dot grid. */
+.feature-canvas {
+  background-color: color-mix(in oklch, var(--muted) 70%, var(--background));
+  background-image: radial-gradient(color-mix(in oklch, var(--foreground) 16%, transparent) 1px, transparent 1.5px);
+  background-size: 16px 16px;
+  background-position: 8px 8px;
+}
+
+/* Landing value section: isometric line drawings (components/landing/value-graphics.tsx).
+   Lines are an opaque grey (no darker overlaps), tops are white, sides are muted. */
+.iso {
+  fill: none;
+  stroke: color-mix(in oklch, var(--foreground) 38%, var(--background));
+  stroke-width: 1;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.iso * {
+  vector-effect: non-scaling-stroke;
+}
+.iso .f-top {
+  fill: var(--background);
+}
+.iso .f-side {
+  fill: var(--muted);
+}
+.iso .dash {
+  stroke-dasharray: 2 3;
+}
+.iso .vc-accent > * {
+  transition: stroke 400ms ease-out;
+}
+
+/* The column's motion state, registered so CSS can ease it: cursor position (-1..1) and hover lift (0..1).
+   ValueColumnMotion writes --vc-x / --vc-y; hover sets --vc-lift. */
+@property --vc-x {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --vc-y {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --vc-lift {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@keyframes vc-play {
+  0% {
+    --vc-x: 0;
+    --vc-y: 0;
+    --vc-lift: 0;
+  }
+  35% {
+    --vc-x: -0.6;
+    --vc-y: -0.3;
+    --vc-lift: 1;
+  }
+  70% {
+    --vc-x: 0.5;
+    --vc-y: 0.2;
+    --vc-lift: 1;
+  }
+  100% {
+    --vc-x: 0;
+    --vc-y: 0;
+    --vc-lift: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vc {
+    transition:
+      --vc-x 600ms cubic-bezier(0.25, 1, 0.5, 1),
+      --vc-y 600ms cubic-bezier(0.25, 1, 0.5, 1),
+      --vc-lift 700ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  .vc-tilt {
+    transform: perspective(900px) rotateX(calc(var(--vc-y) * -8deg)) rotateY(calc(var(--vc-x) * 10deg));
+  }
+  /* Deeper layers drift further toward the cursor, and spread apart on hover: by default upwards,
+     or along the layer's own --lx / --ly step (per unit of depth). */
+  .vc-layer {
+    transform: translate(
+      calc(var(--vc-x) * var(--d) * 4px + var(--vc-lift) * var(--d) * var(--lx, 0px)),
+      calc(var(--vc-y) * var(--d) * 3px + var(--vc-lift) * var(--d) * var(--ly, -9px))
+    );
+  }
+  .vc-play {
+    animation: vc-play 2.6s cubic-bezier(0.45, 0, 0.55, 1) both;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .vc:hover {
+    --vc-lift: 1;
+  }
+}
+.vc:hover .vc-accent > *,
+.vc-play .vc-accent > * {
+  stroke: var(--primary);
 }

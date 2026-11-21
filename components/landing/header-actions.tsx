@@ -6,18 +6,13 @@ import { cn } from "@/lib/utils";
 
 const t = en.landing.actions;
 
-// Signed out: Log in + Get started, both to the sign-in page (PRD LAND-3).
-// "Log in" is hidden on the smallest screens to keep the header on one line.
+// Signed out: one "Get started" button to the sign-in page (PRD LAND-3). There is no separate
+// "Log in" link (removed 2026-11-22): it led to the same page.
 export function GuestActions() {
   return (
-    <>
-      <Link href="/login" className={cn(buttonVariants({ variant: "ghost" }), "hidden sm:inline-flex")}>
-        {t.login}
-      </Link>
-      <Link href="/login" className={cn(buttonVariants())}>
-        {t.getStarted}
-      </Link>
-    </>
+    <Link href="/login" className={cn(buttonVariants())}>
+      {t.getStarted}
+    </Link>
   );
 }
 

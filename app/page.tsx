@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { AiSection } from "@/components/landing/ai-section";
+import { AiLimits } from "@/components/landing/ai-limits";
 import { Faq } from "@/components/landing/faq";
 import { Features } from "@/components/landing/features";
 import { Hero } from "@/components/landing/hero";
@@ -20,8 +20,11 @@ export default function Home() {
       <Hero />
       <ValueCards />
       <Features />
-      <AiSection />
-      <Pricing />
+      {/* Shares the dark section's --curtain timeline with the pinned Pricing heading. */}
+      <div className="curtain-scope">
+        <AiLimits />
+        <Pricing />
+      </div>
       <Faq />
     </MarketingShell>
   );

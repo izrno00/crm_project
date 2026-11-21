@@ -5,4 +5,5 @@ export const navLinks = [
   { href: "/#product", label: en.landing.nav.product },
   { href: "/#features", label: en.landing.nav.features },
   { href: "/#pricing", label: en.landing.nav.pricing },
+  { href: "/#faq", label: en.landing.nav.faq },
 ] as const;
