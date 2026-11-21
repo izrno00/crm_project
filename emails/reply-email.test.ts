@@ -43,6 +43,22 @@ describe("customer reply email", () => {
     expect(withLogo.html).toContain('alt="Acme Plumbing"');
   });
 
+  it("shows the AI note under the signature only when it is set", async () => {
+    const note = "This reply was prepared with the help of AI.";
+    const manual = await renderReplyEmail(props);
+    expect(manual.html).not.toContain(note);
+    expect(manual.text).not.toContain(note);
+
+    const ai = await renderReplyEmail({ ...props, parts: { ...props.parts, aiNote: true } });
+    expect(ai.text).toContain(note);
+    const signatureAt = ai.html.indexOf("Marko Kovač");
+    const noteAt = ai.html.indexOf(note);
+    const quoteAt = ai.html.indexOf("On 7 Nov 2026, 14:05, Ana Horvat wrote:");
+    expect(signatureAt).toBeGreaterThan(-1);
+    expect(noteAt).toBeGreaterThan(signatureAt);
+    expect(quoteAt).toBeGreaterThan(noteAt);
+  });
+
   it("has no Flowdesk branding: the email carries the business's identity", async () => {
     const { html, text } = await renderReplyEmail(props);
     expect(html).not.toContain("Flowdesk");

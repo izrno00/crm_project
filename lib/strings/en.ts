@@ -360,6 +360,20 @@ export const en = {
           restored: "Restored",
         },
         restoredByCustomer: "Restored because the customer replied",
+        // AI replies and follow-ups (PRD DET-4g, Tech.md §18.6).
+        ai: {
+          // Plain-language reasons for an AI message that could not be written (PRD AI-24). The
+          // raw error is stored in `ai_jobs.error_message` but never shown (Tech.md §14).
+          errors: {
+            unavailable: "The AI service couldn't be reached.",
+            busy: "The AI service was too busy.",
+            tooLong: "The AI's text was too long to send.",
+            invalidOutput: "The AI's answer couldn't be used.",
+            refused: "The AI declined to write this message.",
+            config: "AI replies aren't set up correctly. Contact your administrator.",
+            general: "The AI couldn't write this message.",
+          },
+        },
       },
       customer: {
         heading: "Customer",
@@ -482,6 +496,8 @@ export const en = {
   emails: {
     reply: {
       quoteHeader: (date: string, name: string) => `On ${date}, ${name} wrote:`,
+      // Under the signature of every AI message; it cannot be turned off (PRD AI-21).
+      aiNote: "This reply was prepared with the help of AI.",
     },
     newInquiry: {
       subject: (subject: string) => `New inquiry: ${subject}`,

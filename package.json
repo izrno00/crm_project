@@ -14,6 +14,7 @@
     "simulate:inbound": "node --env-file=.env.local scripts/simulate-inbound.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.12.0",
     "@base-ui/react": "^1.9.0",
     "@react-email/components": "^1.0.12",
     "@remixicon/react": "^4.9.0",

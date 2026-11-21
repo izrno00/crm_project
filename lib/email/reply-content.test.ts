@@ -41,6 +41,34 @@ describe("signatures", () => {
 });
 
 describe("buildReplyText", () => {
+  it("puts the AI note on its own line under the signature, before the quote", () => {
+    const parts = {
+      content: "Hi Ana,\n\nYes, we can help.",
+      signature: "Marko\nAcme Plumbing",
+      customerName: "Ana Horvat",
+      receivedAt: "7 Nov 2026, 14:05",
+      original: "Could you send me a quote?",
+    };
+
+    expect(buildReplyText({ ...parts, aiNote: true })).toBe(
+      [
+        "Hi Ana,",
+        "",
+        "Yes, we can help.",
+        "",
+        "Marko",
+        "Acme Plumbing",
+        "This reply was prepared with the help of AI.",
+        "",
+        "On 7 Nov 2026, 14:05, Ana Horvat wrote:",
+        "> Could you send me a quote?",
+      ].join("\n"),
+    );
+    // Manual replies: no note, the same text as before.
+    expect(buildReplyText({ ...parts, aiNote: false })).toBe(buildReplyText(parts));
+    expect(buildReplyText(parts)).not.toContain("AI");
+  });
+
   it("is the reply, the signature, then the quoted original", () => {
     const text = buildReplyText({
       content: "Hi Ana,\r\n\r\nYes, we can help.\n",

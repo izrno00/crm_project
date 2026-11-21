@@ -6,6 +6,7 @@ import {
   quoteHeader,
   type ReplyParts,
 } from "@/lib/email/reply-content";
+import { en } from "@/lib/strings/en";
 
 // The email a customer receives when the owner replies (PRD REP-6, Tech.md §8.2). It carries the
 // business's identity, not Flowdesk's: the logo (or the business name), the owner's text, the
@@ -56,7 +57,17 @@ export function ReplyEmail({ businessName, logoUrl, parts }: ReplyEmailProps) {
           </Section>
 
           <Text style={paragraph}>{content}</Text>
-          <Text style={paragraph}>{parts.signature.trim()}</Text>
+          {parts.aiNote ? (
+            <>
+              <Text style={{ ...paragraph, margin: "0 0 4px" }}>{parts.signature.trim()}</Text>
+              {/* AI messages only (PRD AI-21): one small muted line under the signature. */}
+              <Text style={{ fontSize: 12, lineHeight: "18px", color: emailColors.muted, margin: "0 0 20px" }}>
+                {en.emails.reply.aiNote}
+              </Text>
+            </>
+          ) : (
+            <Text style={paragraph}>{parts.signature.trim()}</Text>
+          )}
 
           <Hr style={{ borderColor: emailColors.border, margin: "8px 0 20px" }} />
 

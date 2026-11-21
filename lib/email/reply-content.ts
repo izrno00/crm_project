@@ -41,6 +41,11 @@ export type ReplyParts = {
   receivedAt: string;
   /** The customer's original message. */
   original: string;
+  /**
+   * AI messages only: the "prepared with the help of AI" line under the signature (PRD AI-21).
+   * Manual replies never set it.
+   */
+  aiNote?: boolean;
 };
 
 export const quoteHeader = (parts: Pick<ReplyParts, "receivedAt" | "customerName">) =>
@@ -55,13 +60,17 @@ export function quoteLines(text: string): string {
 }
 
 /**
- * The plain-text email exactly as sent: the reply, the signature, then the quoted original.
- * It is also stored in `messages.body_text` and shown by "Show full email".
+ * The plain-text email exactly as sent: the reply, the signature (with the AI note on its own line
+ * directly under it, for AI messages), then the quoted original. It is also stored in
+ * `messages.body_text`.
  */
 export function buildReplyText(parts: ReplyParts): string {
+  const signature = [parts.signature.trim(), parts.aiNote ? en.emails.reply.aiNote : ""]
+    .filter(Boolean)
+    .join("\n");
   const sections = [
     normalizeNewlines(parts.content).trim(),
-    parts.signature.trim(),
+    signature,
     `${quoteHeader(parts)}\n${quoteLines(parts.original.trim())}`,
   ].filter(Boolean);
   return sections.join("\n\n");
