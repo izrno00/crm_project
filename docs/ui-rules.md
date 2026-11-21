@@ -74,8 +74,8 @@ See PRD §5.14 and Tech.md §19. Applies to `/`, `/privacy` and `/terms`.
   - **Footer** (16 answers, 2026-11-22; layout inspired by a reference):
     - **Look:** near-black (`landing-dark`, the same as the AI section), at the page container's width, with no frame lines and no stripes. The header stays light over it. Shared by `/`, `/privacy` and `/terms`.
     - **Top:** the tagline (`text-lg`, muted) with an outline "Get started →" (/login). A **Product** column (Features, AI replies, Pricing, FAQ) and a **Contact** column (a muted "Email" label over `hello@flowdesk.app`). The column titles are `text-xs` uppercase, letter-spaced, in `--glow-a`; the product links are `text-xs` uppercase, letter-spaced, muted, white on hover.
-    - **Wordmark:** the logo mark in `--glow-a`, then "Flow" white + "desk" muted, Geist semibold, tight tracking. Exactly the container's content width at every size (`font-size: 19.09cqw`, measured; re-measure if the mark, gap, tracking or font change).
-      - It comes into focus once when scrolled to: the mark first, then the word 250 ms later, from a 24 px blur and a 16 px rise.
+    - **Wordmark:** text only (the logo mark was removed 2026-11-22): "Flow" white + "desk" muted, Geist semibold, tight tracking, centred. `font-size: 19.09cqw`, the size it had with the mark, so it scales with the screen (about 81% of the container width).
+      - It comes into focus once when scrolled to, from a 24 px blur and a 16 px rise.
     - **Bottom bar:** a border, then "© 2026 Flowdesk" left and "Privacy policy · Terms of service" right (stacked on mobile).
     - **Mobile:** the columns stack.
   - **Frame lines** (`lg:border-x`) run continuously from Features through the dark section, Pricing and FAQ. The FAQ keeps a `max-w-3xl` reading column inside the frame.

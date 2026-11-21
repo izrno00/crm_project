@@ -1179,7 +1179,7 @@ The public marketing page at `/` and two placeholder legal pages (PRD §5.14, LA
     - Under reduced motion the jump is instant.
     - Not `scroll-behavior: smooth` on `<html>`: Next 16 no longer resets that during route changes, so the whole app's navigation would animate.
     - The pinned heading can't use its own `view()` (it doesn't move while pinned), so `.curtain-top` names `--curtain`, `.curtain-scope` (a wrapper in `app/page.tsx`) shares it via `timeline-scope`, and `.curtain-focus` runs on `exit 55%–95%`.
-  - **Footer wordmark:** an `@container` wrapper whose row uses `font-size: 19.09cqw`. Text width scales linearly with font size, so a single measured ratio makes the logo mark + "Flowdesk" exactly fill the container at every width. Screen readers get "Flowdesk" once, from the `Logo`'s sr-only text; the visible word is `aria-hidden`.
+  - **Footer wordmark:** an `@container` wrapper whose centred, text-only "Flowdesk" uses `font-size: 19.09cqw` (the size measured when it still carried the logo mark), so it scales with the container. The text itself is read by screen readers.
   - **`RevealOnce`** (client, reusable): server-rendered with no state, so content is visible without JS. With motion allowed, an IntersectionObserver marks it `armed` (items hidden) while off screen and `shown` on arrival. `.reveal-once-item` then plays the `hero-in` keyframes with `--hero-blur` / `--hero-rise` / `--reveal-delay`.
   - **Diagram:** SVG paths drawn in 560 × 420 coordinates, cropped to x 40–520. Each path has a dim base line and a `pathLength="100"` pulse dash (`10 300`) animated from 10 to −100. Nodes are HTML positioned in %, so the labels stay readable at any width.
 

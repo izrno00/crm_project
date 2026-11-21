@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { RiArrowRightLine } from "@remixicon/react";
-import { Logo } from "@/components/brand/logo";
 import { buttonVariants } from "@/components/ui/button";
 import { Container } from "@/components/landing/marketing-shell";
 import { RevealOnce } from "@/components/landing/reveal-once";
@@ -64,18 +63,16 @@ export function SiteFooter() {
           </FooterColumn>
         </div>
 
-        {/* The wordmark: exactly the container's content width at every size (font-size in cqw). The
-            mark comes into focus first, then the word. Screen readers hear "Flowdesk" once, from the logo. */}
+        {/* The wordmark: "Flow" white + "desk" muted, text only, centred. Same size as before the
+            logo mark was removed (font-size in cqw, so it scales with the container); it comes into
+            focus once when scrolled to. */}
         <RevealOnce className="@container mt-16 md:mt-24">
-          <div className="footer-wordmark flex items-center leading-none font-semibold tracking-[-0.045em] whitespace-nowrap">
+          <p className="footer-wordmark flex justify-center leading-none font-semibold tracking-[-0.045em] whitespace-nowrap">
             <span className="reveal-once-item">
-              <Logo showWordmark={false} className="footer-wordmark-mark" />
-            </span>
-            <span aria-hidden="true" className="reveal-once-item ml-[0.03em] [--reveal-delay:250ms]">
               <span className="text-foreground">Flow</span>
               <span className="text-muted-foreground">desk</span>
             </span>
-          </div>
+          </p>
         </RevealOnce>
 
         <div className="mt-10 flex flex-col gap-4 border-t py-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between md:mt-14">

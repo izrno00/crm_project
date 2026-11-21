@@ -323,18 +323,11 @@
   }
 }
 
-/* Footer wordmark: the logo mark + "Flowdesk" sized to exactly the container's content width.
-   The font size is a fixed share of the container width (cqw), measured once for Geist semibold
-   at this tracking, so it scales with the screen. The mark keeps the logo's own proportions. */
+/* Footer wordmark: "Flowdesk" in text only, centred. The font size is a fixed share of the
+   container width (cqw), so it scales with the screen. It keeps the size it had when it also
+   carried the logo mark (then sized to fill the full width); without the mark it is narrower. */
 .footer-wordmark {
   font-size: 19.09cqw;
-}
-.footer-wordmark .footer-wordmark-mark {
-  font-size: inherit;
-  color: var(--glow-a);
-}
-.footer-wordmark .footer-wordmark-mark svg {
-  color: inherit;
 }
 
 /* RevealOnce (components/landing/reveal-once.tsx): hidden once armed off screen, then each item
