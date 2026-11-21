@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { RiDashboardLine, RiFlashlightLine, RiInboxLine, RiSettings3Line } from "@remixicon/react";
+import { Logo } from "@/components/brand/logo";
 import { NavMain, NavMenu, type NavItem } from "@/components/app/nav-main";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UserMenu, UserMenuSkeleton } from "@/components/app/user-menu";
@@ -55,7 +56,7 @@ export function AppSidebar() {
   return (
     <Sidebar>
       <SidebarHeader className="gap-1 px-4 pt-5">
-        <span className="font-heading text-2xl font-medium">{en.brand}</span>
+        <Logo className="font-heading text-2xl font-medium" />
         <Suspense fallback={<Skeleton className="h-4 w-32 rounded-full bg-sidebar-accent" />}>
           <BusinessName />
         </Suspense>

@@ -2,7 +2,9 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Dark mode follows next-themes' `.dark` class on <html>, except inside a [data-force-light]
+   element: the public pages (and their portalled menus) are always light (PRD LAND-12, Tech §19.3). */
+@custom-variant dark (&:is(.dark *):not([data-force-light] *));
 
 @theme inline {
   --color-background: var(--background);
@@ -49,7 +51,12 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
+/* A [data-force-light] element (the public pages' wrapper and their mobile menu) re-declares the
+   light tokens for everything inside it, even when <html> has `.dark`. It is scoped to the element,
+   not to <html>: after a client-side navigation Next keeps the previous page mounted but hidden,
+   so an <html>-level rule would leak into the app. The visitor's saved theme is never changed. */
+:root,
+[data-force-light] {
   --background: oklch(1 0 0);
   --foreground: oklch(0.148 0.004 228.8);
   --card: oklch(1 0 0);
@@ -133,5 +140,33 @@
   }
   html {
     @apply font-sans;
+  }
+  /* Native controls inside the public pages render light too. */
+  [data-force-light] {
+    color-scheme: light;
+  }
+}
+
+/* Landing page: sections fade in and rise 8px as they scroll into view (Tech §19.3).
+   CSS only, and only where scroll-driven animations exist and motion is welcome; otherwise
+   the content is simply visible. */
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
   }
 }

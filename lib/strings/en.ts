@@ -718,6 +718,204 @@ export const en = {
     },
   },
 
+  // Public landing page (PRD §5.14). Claims stay within PRD §5.1–5.8 and §5.13.
+  landing: {
+    meta: {
+      title: "Flowdesk: Turn more inquiries into customers",
+      description:
+        "Flowdesk brings your website inquiries into one simple workspace. Reply by email, keep every conversation together, and let AI send the first reply when you're busy.",
+    },
+    contactEmail: "hello@flowdesk.app",
+    nav: {
+      label: "Main",
+      product: "Product",
+      features: "Features",
+      pricing: "Pricing",
+      openMenu: "Open menu",
+      menuTitle: "Menu",
+      home: "Flowdesk home",
+    },
+    actions: {
+      login: "Log in",
+      getStarted: "Get started",
+      goToDashboard: "Go to dashboard",
+      exploreProduct: "Explore the product",
+    },
+    hero: {
+      title: "Turn more inquiries into customers.",
+      lead: "Capture, manage and follow up with every potential customer, all from one simple workspace.",
+      screenshotAlt:
+        "The Flowdesk dashboard: inquiry counts, a chart of inquiries received this week, and the inquiries that need an answer.",
+    },
+    value: {
+      title: "Everything you need to stay on top of your inquiries.",
+      cards: {
+        capture: {
+          title: "Capture",
+          body: "Bring website inquiries into one organized workspace.",
+        },
+        organize: {
+          title: "Organize",
+          body: "Keep track of every lead, conversation and opportunity.",
+        },
+        followUp: {
+          title: "Follow up",
+          body: "Make sure potential customers don't slip through the cracks.",
+        },
+      },
+    },
+    features: {
+      tracking: {
+        title: "Know exactly what still needs an answer.",
+        body: "Every form submission lands in one list with a clear status (New, Awaiting response or Answered), so nothing waits unseen.",
+        points: [
+          "Works with any website form: WordPress, plain HTML or custom code",
+          "Search, filter and see which website each inquiry came from",
+          "Returning customers are recognised by their email",
+        ],
+        screenshotAlt:
+          "The Flowdesk inquiry list: each inquiry's status, customer, subject, website and last activity, with unread ones highlighted.",
+      },
+      conversations: {
+        title: "Reply from Flowdesk. Customers answer from their inbox.",
+        body: "Replies go out by email with your business name and signature. When the customer answers, their reply appears in the same conversation.",
+        points: [
+          "One conversation per inquiry, from first message to last",
+          "Emails thread together in your customer's mail client",
+          "Get notified when a new inquiry or reply arrives",
+        ],
+        screenshotAlt:
+          "A Flowdesk conversation: the customer's inquiry, the business's reply, the customer's answer by email and a second reply.",
+      },
+    },
+    ai: {
+      title: "Answer every inquiry in minutes, even when you're busy.",
+      lead: "Flowdesk's AI writes the first reply from the information you give it, and follows up if the customer goes quiet. You stay in control.",
+      setup: {
+        title: "Tell it about your business",
+        body: "Add your services, estimated prices and working hours, and choose how soon the AI replies. Try it on a sample inquiry before you turn it on.",
+        screenshotAlt:
+          "The Flowdesk Automations page: the AI replies switch, the reply delay, the number of follow-ups and the business information for the AI.",
+      },
+      followUps: {
+        title: "Follow-ups that know when to stop",
+        body: "Up to two short check-ins, 48 hours apart, that stop the moment the customer replies. Marking an inquiry answered or archiving it cancels anything still scheduled, and you can cancel any scheduled message yourself.",
+        screenshotAlt:
+          "A Flowdesk conversation with a reply sent by AI, shown in violet, and the next AI follow-up scheduled with a Cancel button.",
+      },
+      limitsTitle: "Built to know its limits",
+      limits: {
+        facts: "Answers only from your business information",
+        prices: "Quotes only your estimated prices, clearly marked as estimates",
+        skips: "Skips spam, complaints and sensitive requests and leaves them to you",
+        language: "Replies in your customer's language",
+      },
+    },
+    pricing: {
+      title: "Simple pricing.",
+      lead: "One workspace for your inquiries. Add AI when you're ready.",
+      popular: "Most popular",
+      yearlyBadge: "2 months free",
+      perMonth: "/ month",
+      perYear: "/ year",
+      plans: {
+        starter: {
+          name: "Starter",
+          price: "$10",
+          description: "Everything you need to manage inquiries.",
+          features: [
+            "Connect your website forms",
+            "All inquiries in one place, with statuses",
+            "Email replies and follow-ups from Flowdesk",
+            "Customer replies in the same conversation",
+            "Dashboard and email notifications",
+            "Your business name and signature on every email",
+          ],
+        },
+        pro: {
+          name: "Pro",
+          price: "$20",
+          description: "Let AI handle first replies.",
+          features: [
+            "Everything in Starter",
+            "AI first replies from your business information",
+            "Up to two automatic AI follow-ups",
+            "Try AI on a sample inquiry first",
+            "Up to 100 AI messages a day",
+          ],
+        },
+        proYearly: {
+          name: "Pro yearly",
+          price: "$200",
+          description: "Everything in Pro, billed yearly.",
+          features: ["Everything in Pro", "One payment a year"],
+        },
+      },
+      footnote: "Prices in USD. Accounts are set up by our team; we'll connect your website for you.",
+    },
+    faq: {
+      title: "Frequently asked questions",
+      items: [
+        {
+          question: "Does Flowdesk work with my website?",
+          answer:
+            "Yes. Any website that can send a form can connect: WordPress, plain HTML, Webflow or custom code. You get a copy-paste HTML form and a JavaScript example with your form key already filled in.",
+        },
+        {
+          question: "Do my customers need an account?",
+          answer:
+            "No. They fill in the form on your website, get your reply by email and answer from their own inbox.",
+        },
+        {
+          question: "Do replies come from my business?",
+          answer:
+            "Yes. Every email carries your business name and signature, and your customers' answers come back into Flowdesk.",
+        },
+        {
+          question: "Do I have to use AI?",
+          answer:
+            "No. AI replies are off until you turn them on, and turning them off cancels anything the AI had scheduled.",
+        },
+        {
+          question: "Is my data shared?",
+          answer:
+            "Each business's data is kept separate. It's only shared with the email provider that delivers your replies and, only if you turn AI replies on, with the AI provider (Anthropic) that writes them.",
+        },
+        {
+          question: "How do I get access?",
+          answer:
+            "We set up each account for you. Email hello@flowdesk.app and we'll connect your website and send your invitation.",
+        },
+      ],
+    },
+    footer: {
+      tagline: "One simple workspace for every website inquiry.",
+      productTitle: "Product",
+      contactTitle: "Contact",
+      legalTitle: "Legal",
+      links: { features: "Features", ai: "AI replies", pricing: "Pricing", faq: "FAQ" },
+      copyright: "© 2026 Flowdesk",
+    },
+  },
+
+  // Placeholder legal pages (PRD LAND-11), replaced with real texts before launch.
+  legal: {
+    lastUpdated: "Last updated 21 November 2026",
+    comingSoon: "The full text is being prepared and will be published here before launch.",
+    contact: "Questions in the meantime? Email",
+    privacy: {
+      title: "Privacy policy",
+      description: "How Flowdesk handles your data.",
+      intro:
+        "Flowdesk keeps each business's data separate and uses visitor data only so the business can answer the inquiry.",
+    },
+    terms: {
+      title: "Terms of service",
+      description: "The terms for using Flowdesk.",
+      intro: "These terms will describe how businesses can use Flowdesk and what we promise in return.",
+    },
+  },
+
   placeholder: {
     dashboardTitle: "Dashboard",
     dashboardBody: (name: string, business: string) => `Signed in as ${name} · ${business}`,

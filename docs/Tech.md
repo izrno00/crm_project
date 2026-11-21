@@ -4,7 +4,7 @@
 |---|---|
 | Audience | Developers working on Flowdesk |
 | Related | [PRD.md](PRD.md) (what and why), [DB.md](DB.md) (database schema, RLS, functions) |
-| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5). Phase 12 (AI replies and follow-ups, §18) agreed 2026-11-20 and built in dev 2026-11-21 (migrations 13–14 applied, AI checklist passed); its production setup (env vars, the cron job and Vault secrets) is done before launch |
+| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5). Phase 12 (AI replies and follow-ups, §18) agreed 2026-11-20 and built in dev 2026-11-21 (migrations 13–14 applied, AI checklist passed); its production setup (env vars, the cron job and Vault secrets) is done before launch. Phase 13 (public landing page, §19) agreed and built 2026-11-21 |
 | Last updated | 2026-11-21 |
 
 > **Before writing code:** this project uses **Next.js 16**, which differs from older versions. Read the relevant guide in `node_modules/next/dist/docs/` first (see `AGENTS.md`). The guides most relevant here:
@@ -136,7 +136,8 @@ The system has two independent parts:
 ```
 app/
   layout.tsx                         Root: fonts, ThemeProvider, Toaster, metadata ("Flowdesk")
-  page.tsx                           Landing page (static)
+  page.tsx                           Landing page (static, Phase 13, §19)
+  privacy/page.tsx, terms/page.tsx   Placeholder legal pages (§19)
   (auth)/
     login/page.tsx
     forgot-password/page.tsx
@@ -172,6 +173,8 @@ components/
   app/automations/                   AI replies settings form and the "Try it" card (§18.2)
   app/inquiry-detail/thread-view.tsx Client scroll region of the chat window: "New" marker, scroll (Phase 10, redesigned 2026-11-20)
   admin/                             Admin components
+  brand/logo.tsx                     Flowdesk logo: SVG mark + wordmark (§19)
+  landing/                           Landing page shell, header, sections and footer (§19)
 emails/
   reply-email.tsx                    Customer reply template
   new-inquiry-email.tsx              Owner notification template
@@ -207,6 +210,7 @@ supabase/
   migrations/                        See DB.md §12
   seed.sql
   seed-conversations.sql             Insert-only demo conversations (Phase 11, DB.md §11)
+  seed-demo.sql                      Insert/update-only data for the demo business (Phase 13, DB.md §11)
   tests/rls.sql                      RLS isolation checks
 scripts/
   seed-dev-users.ts                  Creates dev auth users through the Admin API
@@ -214,6 +218,7 @@ scripts/
   test-site/serve.ts                 Local test website on port 5500 (HTML + JavaScript forms), `npm run test-site`
   simulate-inbound.ts                Posts a signed, simulated customer reply to the local webhook, `npm run simulate:inbound` (§10.5)
   run-ai-jobs.ts                     Runs due AI jobs against the local server, `npm run ai:run` (Phase 12, §18.7)
+  seed-demo-business.ts              Creates the demo business "Sparkle Home Cleaning" and its owner, `npm run seed:demo` (Phase 13, §19.4)
 proxy.ts                             (existing) calls the session refresh
 docs/                                PRD.md, Tech.md, DB.md, ui-rules.md
 ```
@@ -814,7 +819,7 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
   - use the `base-luma` preset from `components.json`, with Base UI primitives and Remix icons
   - style with Tailwind only
   - use shadcn variants instead of ad-hoc styles
-- **Theme:** `next-themes` `ThemeProvider` with `attribute="class"`, `defaultTheme="system"`, and `suppressHydrationWarning` on `<html>`. A toggle in the sidebar footer and on the landing page.
+- **Theme:** `next-themes` `ThemeProvider` with `attribute="class"`, `defaultTheme="system"`, and `suppressHydrationWarning` on `<html>`. A toggle in the sidebar footer. The public pages are forced light and have no toggle (§19.3).
 - **Forms:** shadcn `Field` components, server actions with `useActionState`, and zod schemas shared between client and server. Errors are shown per field (`aria-invalid`, described-by), and success is confirmed with a toast.
 - **Copy:** all UI strings live in `lib/strings/en.ts`. Components never hard-code user-facing text, which keeps i18n possible later.
 - **States:** every data section has a skeleton fallback, an empty state (shadcn `Empty`) and an error boundary (`error.tsx` per route group).
@@ -1005,6 +1010,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | 10 | **Follow-up replies** (agreed 2026-11-20): migration `follow_up_replies`; any number of replies with threading headers and the customer's latest message quoted; composer always present; chat-bubble thread with collapse; Last activity column, activity sorts and message count | Follow-up checklist items pass |
 | 11 | **Customer replies** (agreed 2026-11-20): migrations `customer_replied_event` and `inbound_replies`; reply address as Reply-To; webhook route and import pipeline; reopen, unread, auto-restore; "New" marker; customer-replied and misdirected-reply notifications; Email tab Notifications section without the Reply-to field; dashboard and list on `last_customer_message_at`; insert-only demo conversations; one real end-to-end test through a tunnel | Customer-reply checklist items pass |
 | 12 | **AI replies and follow-ups** (agreed 2026-11-20, built 2026-11-21 in dev; the production cron job is still to do, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; the Automations page (AI replies with Try it); the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
+| 13 | **Public landing page** (agreed 2026-11-21, §19): docs; the dev-only demo business "Sparkle Home Cleaning" and its seed; five light screenshots; the landing page, Privacy and Terms; the new logo in the app sidebar and auth layout | Lint, types and tests pass; the page checks at 375, 768 and 1440 px pass (§19) |
 
 ---
 
@@ -1107,3 +1113,55 @@ As in §11.4 (AI in the conversation): violet AI bubbles on the owner side, "Sen
 - AI on inquiries that arrived before AI was turned on
 - Owner notifications about AI activity (PRD NOT-6)
 - A Retry button for AI messages
+
+---
+
+## 19. Public pages: landing page, Privacy, Terms (agreed 2026-11-21)
+
+The public marketing page at `/` and two placeholder legal pages (PRD §5.14, LAND-1 to LAND-14). They are static except for one small session check in the header.
+
+### 19.1 File layout
+
+| File | Purpose |
+|---|---|
+| `app/page.tsx` | The landing page. Composes `MarketingShell` and the sections. Static. `metadata` uses `title: { absolute: "Flowdesk: Turn more inquiries into customers" }` and a description |
+| `app/privacy/page.tsx`, `app/terms/page.tsx` | Placeholder legal pages inside `MarketingShell` (LAND-11). Not under `PROTECTED_PREFIXES` in `utils/supabase/middleware.ts`, so the proxy leaves them public |
+| `components/brand/logo.tsx` | `<Logo />`: a small inline SVG mark (`currentColor`, coloured with `text-primary`) plus the "Flowdesk" wordmark. Props `size`, `showWordmark`. Also used in the app sidebar and the auth layout (LAND-13) |
+| `components/landing/marketing-shell.tsx` | Loads **Geist** with `next/font/google` (`variable: '--font-geist'`) and sets it as the font family on a wrapper div. Renders `SiteHeader`, `<main>` and `SiteFooter` |
+| `components/landing/site-header.tsx` | Sticky header: logo, anchor links (md and up), and `<Suspense fallback={<GuestActions/>}><HeaderActions/></Suspense>`. On mobile, the links are in a shadcn `Sheet`. The Geist class is added to `SheetContent` too, because it portals outside the wrapper |
+| `components/landing/header-actions.tsx` | Async server component: `getSession()` from `lib/dal.ts`. Signed in → "Go to dashboard" to `await getHomePath(session)` (LAND-4). Signed out → `GuestActions` (Login, Get started, both to `/login`) |
+| `components/landing/screenshot.tsx` | `next/image` of a static import from `public/landing/`, in a rounded, bordered frame. Only the hero image is preloaded |
+| `components/landing/section-heading.tsx` | h2 + lead, shared by every section (no eyebrow, user decision 2026-11-21) |
+| `components/landing/*.tsx` | One file per section: `hero`, `value-cards`, `feature-row`, `ai-section`, `pricing`, `faq`, `site-footer` |
+| `components/ui/accordion.tsx` | shadcn Accordion (added with the shadcn CLI, `base-luma` preset) for the FAQ |
+| `components/landing/marketing-theme.ts` | Loads Geist and exports `marketingScope` (`data-force-light` plus the Geist classes), spread on the shell's wrapper and on the mobile menu's `SheetContent` |
+| `app/globals.css` | The forced light theme (§19.3) and the `.reveal` utility. `app/layout.tsx` and its `ThemeProvider` are unchanged |
+| `public/landing/*.png` | The five screenshots (§19.4): `dashboard`, `inquiries`, `conversation`, `ai-conversation`, `automations` |
+| `lib/strings/en.ts` | All landing, legal and footer copy under the `landing` and `legal` keys (§12) |
+
+### 19.2 Rendering under Cache Components
+- The page is static. The only request-time part is `HeaderActions`, which reads the session (cookies), so it sits inside `<Suspense>` (§3). The fallback is the signed-out buttons, so the static shell already has a working header.
+- No tenant data is read; the screenshots are static files, not live data.
+
+### 19.3 Fonts, theme and motion
+- **Geist** is loaded only by `MarketingShell`, so the app keeps Noto Sans (§2.1). The root layout's font setup is unchanged.
+- **Forced light theme in CSS, scoped to the page** (LAND-12). The public pages' wrapper and the mobile menu carry `data-force-light`. In `app/globals.css`, `[data-force-light]` re-declares the light tokens next to `:root`, and the `dark:` variant is `&:is(.dark *):not([data-force-light] *)`. The visitor's saved theme is never changed, so `/dashboard` still follows it afterwards.
+  - Why not next-themes `forcedTheme`: it would need the pathname at the root. Under Cache Components, `usePathname()` suspends on routes with unknown dynamic params (`/inquiries/[id]`), and next-themes ignores nested providers.
+  - Why the rule is on the element, not on `<html>` (for example `:root:has([data-force-light])`): after a client-side navigation Next keeps the previous page mounted but hidden (`display: none`), so an `<html>`-level rule leaked light tokens into `/dashboard`. Found in the headless check (2026-11-21).
+  - Only `<body>` behind the page keeps the visitor's theme, which shows only when the page overscrolls.
+- **Link buttons:** wrap `buttonVariants()` in `cn()` (`cn(buttonVariants({ variant: "outline" }))`), as `<Button>` does. Without it the variant's `border-border` loses to the base `border-transparent`, and outline links show no border.
+- **Scroll reveal:** a `.reveal` utility in `app/globals.css` using a CSS scroll-driven animation (`animation-timeline: view()`, fade plus an 8 px rise). It is wrapped in `@supports (animation-timeline: view())` **and** `@media (prefers-reduced-motion: no-preference)`, so content is always visible without it. No JavaScript and no animation library.
+
+### 19.4 Screenshots: the demo business and how they are captured
+- The screenshots come from the dev-only demo business **Sparkle Home Cleaning** (DB.md §11), seeded by `scripts/seed-demo-business.ts` (`npm run seed:demo`: owner, business, two sources) and `supabase/seed-demo.sql` (inquiries, conversations and one AI-handled inquiry, times relative to `now()`).
+- Capture them **right after seeding**, so waiting times and the "this week" chart look natural.
+- Capture is headless, with `playwright-core` installed in a scratch folder (never in the project), driving the local Edge:
+  - Sign in with `node --env-file=.env.local scripts/dev-auth-link.ts recovery laura@sparklehomecleaning.example`, swapping `next=/update-password` for `next=/dashboard`. Use the link at once, and poll `page.url()` instead of `waitForURL`.
+  - Viewport 1440×900, `deviceScaleFactor: 2`, `colorScheme: 'light'`, `localStorage.theme = 'light'`. Hide the Next dev-tools badge with `nextjs-portal{display:none!important}`. Wait for `networkidle` before each shot.
+  - Opening an unread inquiry marks it read, so capture the list pages first and open only inquiries that are already read.
+- Each image is checked by eye before use: light theme, no dev overlay, no test names or real email addresses (LAND-5).
+
+### 19.5 Not built
+- Public sign-up, checkout, billing and plan enforcement (LAND-3, LAND-8)
+- A theme toggle on the public pages (they are light only)
+- Real legal texts (placeholders until launch, PRD §12)

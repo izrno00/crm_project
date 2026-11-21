@@ -12,7 +12,8 @@
     "test-site": "node --env-file=.env.local scripts/test-site/serve.ts",
     "auth:link": "node --env-file=.env.local scripts/dev-auth-link.ts",
     "simulate:inbound": "node --env-file=.env.local scripts/simulate-inbound.ts",
-    "ai:run": "node --env-file=.env.local scripts/run-ai-jobs.ts"
+    "ai:run": "node --env-file=.env.local scripts/run-ai-jobs.ts",
+    "seed:demo": "node --env-file=.env.local scripts/seed-demo-business.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.12.0",

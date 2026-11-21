@@ -5,7 +5,7 @@
 | Product | Flowdesk, a multi-business inquiry CRM |
 | Document owner | Platform administrator (Ivan Zrno) |
 | Status | Agreed for MVP development |
-| Last updated | 2026-11-20 (ongoing conversations: follow-up replies and customer replies imported; messenger-style chat window; AI replies and follow-ups agreed, §5.13) |
+| Last updated | 2026-11-21 (public landing page agreed, §5.14). Earlier, 2026-11-20: ongoing conversations (follow-up replies and customer replies imported; messenger-style chat window); AI replies and follow-ups agreed, §5.13 |
 | Related documents | [Tech.md](Tech.md) (architecture and implementation), [DB.md](DB.md) (database schema) |
 
 This document describes **what** Flowdesk does and **why**. It does not cover how it is built; see Tech.md and DB.md for that.
@@ -339,6 +339,27 @@ The owner can let AI answer new inquiries for them. While AI replies are on, eve
 | AI-26 | AI replies are controlled by the **owner only**. The platform administrator has no per-business AI control. |
 | AI-27 | The dashboard activity feed shows a sent AI message as "AI replied to {name}". |
 
+### 5.14 Public website (landing page, agreed 2026-11-21)
+
+The public page at `/` introduces Flowdesk to business owners. It is a single marketing page with a clean, light B2B SaaS look, and shows **real Flowdesk screenshots** taken from a demo business (DB.md §11). It never claims a feature Flowdesk doesn't have.
+
+| ID | Requirement |
+|---|---|
+| LAND-1 | **Sections, in order:** header; hero; value proposition (three cards: Capture, Organize, Follow up); features (**Inquiry tracking**, **Conversations**); AI replies (including follow-ups); pricing; FAQ; footer. |
+| LAND-2 | **Header:** the Flowdesk logo, same-page links **Product**, **Features** and **Pricing**, and on the right **Login** and **Get started**. On small screens the links move into a menu. |
+| LAND-3 | **Calls to action:** every "Get started" button and the Login link go to the **sign-in page**. There is no public sign-up (AUTH-1); a public demo account may come later. |
+| LAND-4 | **Signed-in visitors** still see the landing page, but the header shows **"Go to dashboard"** instead of Login and Get started. It opens their home page (the dashboard, or the admin area for an administrator). |
+| LAND-5 | **Screenshots** are real screens of Flowdesk in the light theme, taken from the demo business "Sparkle Home Cleaning". They never show real people's names or email addresses, or development test data. |
+| LAND-6 | **Honest copy:** features and AI behaviour are described only as specified in §5.1–5.8 and §5.13. AI's limits (answers only from the business information, estimated prices only, skips what it shouldn't answer, writes in the customer's language) are presented as features. Anthropic is named only in the FAQ's privacy answer (PRIV-5). |
+| LAND-7 | **No social proof:** no customer logos, testimonials or usage numbers until real ones exist. |
+| LAND-8 | **Pricing is display-only:** three plans, **Starter $10/month** (everything except AI replies), **Pro $20/month** (everything) and **Pro yearly $200/year** ("2 months free"). There is no checkout, billing or plan enforcement in the app (billing stays out of scope, §10.2, §11.6). The yearly price is provisional. |
+| LAND-9 | **FAQ:** six questions in an expandable list: website compatibility, whether customers need an account, whether replies come from the business, whether AI is required, data sharing, and how to get access. |
+| LAND-10 | **Footer:** logo and tagline; product links (same-page); a contact email (placeholder `hello@flowdesk.app` until the domain exists, §12); links to **Privacy** (`/privacy`) and **Terms** (`/terms`); "© 2026 Flowdesk". |
+| LAND-11 | **Legal pages:** `/privacy` and `/terms` are public placeholder pages with a title, a "Last updated" date, a note that the full text is coming, and the contact email. |
+| LAND-12 | **Theme:** the public pages (`/`, `/privacy`, `/terms`) are always **light**, whatever the visitor's system or app theme. The app keeps its own light/dark setting. |
+| LAND-13 | **Logo:** a small Flowdesk mark plus the "Flowdesk" wordmark. The same logo replaces the text-only wordmark in the app sidebar and on the sign-in pages. |
+| LAND-14 | **Motion** is limited to hover transitions and a gentle fade-in of sections while scrolling, and is turned off when the visitor's device asks for reduced motion. |
+
 ---
 
 ## 6. Status rules
@@ -421,7 +442,8 @@ A failed reply does **not** make an inquiry Answered. A sent **AI** reply or fol
 
 | Screen | Who | Purpose |
 |---|---|---|
-| Landing page | Public | Short introduction to Flowdesk with a Sign in button |
+| Landing page | Public | Marketing page: product, features, AI replies, pricing, FAQ, with Login / Get started (§5.14) |
+| Privacy, Terms | Public | Placeholder legal pages linked from the landing page footer (LAND-11) |
 | Sign in | Public | Email and password sign-in, link to Forgot password |
 | Forgot password | Public | Request a reset link |
 | Set new password | Via email link | Choose a new password |
@@ -452,7 +474,7 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 | **Responsive design** | Every screen works on mobile phones, tablets and desktops. |
 | **Accessibility** | Keyboard navigation, visible focus, labelled form fields, error messages tied to fields, and sufficient colour contrast (target: WCAG 2.1 AA). |
 | **Language** | The interface and all emails are in **English**. All interface text is kept in one place so translations can be added later. Exception: the text of AI replies and follow-ups is written in the customer's language (AI-15); the fixed parts Flowdesk adds (the AI note, the quote header) stay in English. |
-| **Theme** | Light and dark mode, with a switch. |
+| **Theme** | Light and dark mode, with a switch. The public pages are always light (LAND-12). |
 | **Time** | All dates and times follow the business's timezone. |
 | **Branding** | The product is called **Flowdesk**. Emails to customers carry the business's identity (name, logo, signature); account emails carry Flowdesk's identity. |
 
@@ -475,6 +497,7 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 - AI replies and follow-ups (§5.13): business information for the AI, reply delay, 0–2 follow-ups, "Try it" preview, scheduled / skipped / cancelled AI messages in the conversation, automatic retries of AI messages, a daily limit
 - Business, email, AI replies, integration and account settings
 - Minimal admin area: businesses, onboarding, connected websites, sender identity, suspension
+- Public landing page with display-only pricing, FAQ and placeholder Privacy and Terms pages (§5.14)
 - Responsive layout, light/dark mode, English UI
 
 ### 10.2 Out of scope (MVP)
@@ -554,6 +577,8 @@ Businesses sign up themselves and start in a "pending" state until approved or o
 | Receiving domain for reply addresses | Before launch | Development uses the email provider's own receiving domain. Before launch, reply addresses move to Flowdesk's own domain (e.g. `inbound.<domain>`). Replies to emails sent before the switch still arrive while the old receiving domain stays active |
 | Privacy-notice wording for the form snippet | Before launch | Short generic line; each business links its own privacy policy |
 | Support contact shown on the "Account suspended" page | Before launch | Email address of the administrator |
+| Landing page contact email and legal pages | Before launch | The placeholder `hello@flowdesk.app` and the placeholder Privacy and Terms pages (LAND-10, LAND-11) are replaced with real ones once the domain exists |
+| Final pricing | Before launch | The landing page prices are display-only; the $200 yearly price is provisional (LAND-8) |
 | Anthropic account and production API key | Before AI replies go live | One Flowdesk key pays for all businesses' AI messages; the daily limit (AI-25) bounds the cost |
 | Legal check of the AI wording | Before AI replies go live | The AI note in emails (AI-21) and the AI line in the form's privacy notice (PRIV-2), against the EU AI Act transparency rules and GDPR |
 | Scheduler in production | Before AI replies go live | The Supabase cron job that triggers AI sending is set up per environment (Tech.md §18) |
