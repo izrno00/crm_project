@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { eventIcons } from "@/components/app/event-icons";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { feedEntryKind } from "@/lib/activity-feed";
 import { requireBusiness } from "@/lib/dal";
 import { formatAgo } from "@/lib/format";
 import { getActivityFeed } from "@/lib/queries/dashboard";
@@ -29,33 +30,37 @@ export async function ActivityFeed() {
           <p className="px-3 text-sm text-muted-foreground">{t.empty}</p>
         ) : (
           <ul className="flex flex-col">
-            {events.map((event) => (
-              <li key={event.id}>
-                <Link
-                  href={`/inquiries/${event.inquiryId}`}
-                  className="flex items-start gap-3 rounded-2xl px-3 py-2.5 outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-4",
-                      event.type === "reply_failed" && "bg-destructive/10 text-destructive",
-                    )}
+            {events.map((event) => {
+              const kind = feedEntryKind(event);
+              return (
+                <li key={event.id}>
+                  <Link
+                    href={`/inquiries/${event.inquiryId}`}
+                    className="flex items-start gap-3 rounded-2xl px-3 py-2.5 outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
-                    {eventIcons[event.type]}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">
-                      {t.events[event.type](event.customerName || t.unknownCustomer)}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {event.subject ? `${event.subject} · ` : ""}
-                      {formatAgo(event.createdAt, now)}
-                    </p>
-                  </div>
-                </Link>
-              </li>
-            ))}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-4",
+                        kind === "reply_failed" && "bg-destructive/10 text-destructive",
+                        kind === "ai_replied" && "bg-ai/10 text-ai",
+                      )}
+                    >
+                      {eventIcons[kind]}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">
+                        {t.events[kind](event.customerName || t.unknownCustomer)}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {event.subject ? `${event.subject} · ` : ""}
+                        {formatAgo(event.createdAt, now)}
+                      </p>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         )}
       </CardContent>

@@ -5,7 +5,7 @@
 | Database | Supabase Postgres (dev project `zbpimhaqjuabdzjruxjd`; prod project created before launch) |
 | Schemas used | `public` (exposed through the Supabase Data API), `private` (internal helpers, not exposed), `auth` and `storage` (managed by Supabase) |
 | Related | [PRD.md](PRD.md) (product requirements), [Tech.md](Tech.md) (architecture) |
-| Status | Migrated to the dev project on 2026-11-07 (9 migrations in `supabase/migrations/`). Migrations 10–12 (ongoing conversations, agreed 2026-11-20) were applied on 2026-11-20 in Phases 10 and 11 (§12). Migrations 13–14 (AI replies and follow-ups, agreed 2026-11-20, Phase 12) are **designed, not applied** (§12). Prod not created yet |
+| Status | Migrated to the dev project on 2026-11-07 (9 migrations in `supabase/migrations/`). Migrations 10–12 (ongoing conversations, agreed 2026-11-20) were applied on 2026-11-20 in Phases 10 and 11 (§12). Migrations 13–14 (AI replies and follow-ups, agreed 2026-11-20, Phase 12) were applied on 2026-11-21 (§12); the production cron job and its Vault secrets (§7.5) are set up before launch. Prod not created yet |
 
 This document is the source of truth for the schema. Migrations in `supabase/migrations/` implement it. If the two ever differ, update this document in the same change.
 
@@ -575,7 +575,7 @@ These functions run with the secret key from server code. Execute is **revoked f
 | `create_business_with_owner(p_owner_id uuid, p_name text, p_slug text, p_email citext, p_website text, p_timezone text, p_sender_name text, p_sender_email citext, p_allowed_origins text[], p_status business_status default 'active')` | `uuid` (business id) | Admin onboarding (and future self-registration with `p_status => 'pending'`). In one transaction it inserts the business, the owner membership and, if `p_allowed_origins` is not empty, a first source named "Main website" |
 | `submit_inquiry(p_source_id uuid, p_name text, p_email citext, p_subject text, p_message text, p_ip_hash text, p_origin text, p_user_agent text)` | `uuid` (inquiry id) | Public intake. Checks that the source is active and its business is active. Upserts the customer (`on conflict (business_id, email) do update set name = excluded.name`), inserts the inquiry and inserts a `received` event. Raises an error if the source or business is not active |
 | `check_rate_limit(p_key text, p_max integer, p_window_seconds integer)` | `boolean` (`true` = allowed) | Upserts `(key, window_start)` and increments `hits`. Returns `hits <= p_max`. Deletes rows older than 1 day as it runs. Phase 12 also uses it for the "Try it" preview limit |
-| `claim_ai_jobs(p_limit integer default 10)` | `setof ai_jobs` | Phase 12, the AI runner (Tech.md §18). Picks up to `p_limit` jobs that are `scheduled` with `due_at <= now()`, or `running` / `sending` with `locked_until < now()` (an abandoned claim; a reclaimed `sending` job is resent with the same idempotency key, so it is never sent twice, Tech.md §18.4), oldest `due_at` first, with `for update skip locked`, so two runner calls never take the same job. Sets `status = 'running'`, `attempt_count = attempt_count + 1`, `last_attempt_at = now()`, `locked_until = now() + interval '5 minutes'`, and returns the claimed rows |
+| `claim_ai_jobs(p_limit integer default 10)` | `setof ai_jobs` | Phase 12, the AI runner (Tech.md §18). Picks up to `p_limit` jobs that are `scheduled` with `due_at <= now()`, or `running` / `sending` with `locked_until < now()` (an abandoned claim), oldest `due_at` first, with `for update skip locked`, so two runner calls never take the same job. Sets `attempt_count = attempt_count + 1`, `last_attempt_at = now()`, `locked_until = now() + interval '5 minutes'`, and returns the claimed rows. The status becomes `running`, except that a reclaimed `sending` job **stays `sending`** (migration 13b): it is past the point of no return, so the cancel functions (which only touch `scheduled` and `running`) can't cancel it, and the runner resends its stored message with the same idempotency key, so it is never sent twice (Tech.md §18.3, §18.4) |
 
 Migration 13 also changes two existing ones:
 - **`submit_inquiry`** reads the business's `business_ai_settings`. When `enabled`, it inserts the inquiry with `ai_auto_reply = true` and inserts an `ai_jobs` row (`kind 'reply'`, `due_at = now() + reply_delay_minutes * interval '1 minute'`) in the same transaction (PRD AI-8, AI-9).
@@ -722,6 +722,8 @@ if new.status = 'sent' then
 
 **AI additions to `handle_message_status` (migration 13).** In the **`sent`** branch, after the inquiry update and the `reply_sent` event:
 - **An AI message** (`new.ai_job_id is not null`): set its job to `sent` (`finished_at = now()`), then schedule the next follow-up from this message's `sent_at`: after the `reply`, `follow_up_1`; after `follow_up_1`, `follow_up_2`; after `follow_up_2`, nothing (`private.schedule_ai_follow_up`, which checks the inquiry and the settings).
+  - The job becomes `sent` **whatever state a race left it in** (migration 13b): its `cancel_reason`, `skip_code` and `skip_reason` are cleared, because the email did go out. So the update never breaks `ai_jobs_cancelled_has_reason` and never rolls back the message's own `sent` update.
+  - A job that was `cancelled` meanwhile (the owner or the customer had acted) schedules **no** follow-up. Any other job, including one the runner gave up as `failed` whose send is confirmed late, schedules the next one as usual.
 - **The owner's message** (`new.ai_job_id is null`):
   - `private.cancel_ai_jobs(new.inquiry_id, 'manual_reply', '{reply}')`: a manual reply cancels a pending AI reply (PRD AI-11).
   - If it is the inquiry's **first sent outbound message** (no other outbound message of the inquiry is `sent`), schedule `follow_up_1` from its `sent_at` (PRD AI-10).
@@ -730,16 +732,20 @@ if new.status = 'sent' then
 The `failed` branch is unchanged: whether a failed AI send is retried is decided by the runner (Tech.md §18). A retried manual reply that is sent later counts like any manual message at the moment it is sent.
 
 ```sql
--- migration 13, appended to the 'sent' branch of private.handle_message_status()
+-- migration 13 (with the 13b fix), appended to the 'sent' branch of private.handle_message_status()
 if new.direction = 'outbound' then
   if new.ai_job_id is not null then
-    update public.ai_jobs set status = 'sent', finished_at = now(), locked_until = null
+    select status into v_job_status from public.ai_jobs where id = new.ai_job_id for update;
+    update public.ai_jobs set status = 'sent', finished_at = now(), locked_until = null,
+                              cancel_reason = null, skip_code = null, skip_reason = null
      where id = new.ai_job_id
     returning kind into v_kind;
-    if v_kind = 'reply' then
-      perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_1', new.sent_at);
-    elsif v_kind = 'follow_up_1' then
-      perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_2', new.sent_at);
+    if v_job_status is distinct from 'cancelled' then
+      if v_kind = 'reply' then
+        perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_1', new.sent_at);
+      elsif v_kind = 'follow_up_1' then
+        perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_2', new.sent_at);
+      end if;
     end if;
   else
     perform private.cancel_ai_jobs(new.inquiry_id, 'manual_reply', '{reply}');
@@ -953,6 +959,7 @@ Notes on the dev data:
 - Test Business A's **business email** was changed by hand (not in `seed.sql`) to the developer's own Resend account address. Until a sending domain is verified, Resend only delivers to that address, so this lets the new-inquiry notification email be received. Test Business B keeps its made-up address; its notifications are rejected by Resend and logged, which never affects the stored inquiry (PRD NOT-3).
 - For testing replies (2026-11-08), the `inquiries.customer_email` of Test Business A's 20 inquiries without a sent reply, and the `messages.to_email` of its 2 failed replies, were changed by hand (not in `seed.sql`) to the same Resend account address, so replies and Retry are delivered in Resend test mode. The `customers` rows keep their `@seed.example.com` addresses (an email is unique per business). Re-running `seed.sql` undoes this, and so does `update inquiries i set customer_email = c.email from customers c where c.id = i.customer_id` for the business's inquiries.
 - `supabase/seed-conversations.sql` was applied once to dev on 2026-11-20 with inserts only. Verifying Phase 11 with `npm run simulate:inbound` the same day added simulated customer replies to four more answered Test Business A inquiries (Maja Knežević "Emergency availability", Marko Kovač "Partnership proposal", Sara Matić "Question about opening hours", Josip Tomić "Booking a visit next week"), and left eight `inbound_emails` rows (imported, ignored and unmatched). The ignored and unmatched rows are pruned after 30 days; a re-seed removes the rest. The same block is appended to `supabase/seed.sql` for future re-seeds; the existing `DELETE` in `seed.sql` is not run as part of this feature.
+- Phase 12 (2026-11-21): Test Business A's AI settings hold made-up business information for "Sparkle Home Cleaning" (test data), with a 5-minute delay, 2 follow-ups and AI replies **off**. The Phase 12 tests left 12 intake inquiries in Test Business A, kept on purpose as examples of each AI state (customers named "… (AI S1)" to "… (AI S8)", "AI Cancel Tester" and "Gap … Tester"): S1 `c860f820` reply and both follow-ups sent; S2 `842b4edf` cancelled by a manual reply, then a second manual message; S3 `999ee7ed` AI reply sent, follow-up cancelled by a customer reply; S4 `a965c2b1` skipped by the AI (spam); S5 `83d1d0c8` skipped by the daily limit; S6 `b094bd12` an `@seed.example.com` customer, 4 failed attempts; S7 `2830508b` cancelled by turning AI off; S8 `47934573` arrived while AI was off (no job; manual replies, a retried failure and a simulated customer reply); `d2138154` cancelled with the Cancel button; `bd85dc17` cancelled by Mark as answered; `37e00c80` cancelled by Archive (archived); `68fb9bc5` a Croatian inquiry answered by AI in Croatian with follow-ups set to None. Except S6 and `d2138154`, their customer address is the Resend account address. Remove them with "Delete customer" when they're no longer needed. No cron job or Vault secret exists in dev (§7.5).
 - Intake was verified end to end on 2026-11-07. It left 3 real test inquiries in Test Business A (subjects "Intake verification (JSON)", "Intake verification (HTML form)" and "Redirect probe"). They were deleted on 2026-11-08 while verifying the inquiry detail page, so Test Business A is back to the 30 seeded inquiries. Their two customers ("Intake Tester" and "Redirect Probe") remain with no inquiries; deleting an inquiry never removes its customer.
 
 Seed data is never applied to production.
@@ -992,7 +999,7 @@ Migration files are created with `supabase migration new <name>`; the CLI prefix
     - `inquiries_waiting_idx` on `last_customer_message_at`
 
     12b. `inbound_replies_drop_replaced` (file `20261120160100`): `drop constraint if exists messages_content_length` and `drop index if exists inquiries_unanswered_idx`, the two objects migration 12 replaced under new names (a check expression cannot be altered in place, and the MCP declines drops).
-13. `ai_replies` (Phase 12, agreed 2026-11-20, **not applied yet**):
+13. `ai_replies` (Phase 12, agreed 2026-11-20, applied 2026-11-21 as `20261121004935`):
     - the enums `ai_job_kind` and `ai_job_status` (new types can be used in the same migration; only `add value` to an existing enum can't)
     - `business_ai_settings` (§5.12) with its checks, `set_updated_at` trigger, RLS, revokes and grants, and an **insert** of one default row per existing business
     - `ai_jobs` (§5.13) with its checks, indexes, `set_updated_at` trigger, RLS, revokes and grants
@@ -1000,8 +1007,10 @@ Migration files are created with `supabase migration new <name>`; the CLI prefix
     - `private.cancel_ai_jobs`, `private.schedule_ai_follow_up`, `private.handle_ai_settings_disabled` + `on_ai_settings_disabled`
     - new versions of `submit_inquiry`, `create_business_with_owner`, `mark_inquiry_answered`, `set_inquiry_archived`, `handle_message_status` (the AI additions, §7.4) and `handle_inbound_message` (the cancel)
     - `claim_ai_jobs` (service role only) and `cancel_ai_job` (owners), with their execute grants and revokes
-    It has no drop, delete or backfill `update`, but it does `revoke`, which the MCP declined in migration 12; if it is declined, the owner runs it in the SQL editor, as before.
-14. `ai_runner_cron` (Phase 12, **not applied yet**): `create extension if not exists pg_cron with schema pg_catalog` and `create extension if not exists pg_net with schema extensions`. The Vault secrets and the `cron.schedule` calls (§7.5) are **not** in the migration, because the URL and secret differ per environment. They are run once per environment (production before launch; never in dev, which has no reachable URL).
+    It has no drop, delete or backfill `update`, but it does `revoke`, which the MCP declined in migration 12. The MCP accepted it, so it is in dev's migration history.
+
+    13b. `ai_reclaim_fix` (agreed 2026-11-21, applied 2026-11-21 as `20261121165920`, after migration 14): `create or replace` of `claim_ai_jobs` (a reclaimed `sending` job stays `sending`, §7.2) and `handle_message_status` (an AI message's job always becomes `sent`; no follow-up after a job that was cancelled meanwhile, §7.4). Signatures and grants unchanged. Before it, a job reclaimed after the runner stopped mid-send became `running` and could be cancelled, and recording its delivered email then failed on `ai_jobs_cancelled_has_reason`, so the message stayed "Sending…" for good. `supabase/tests/rls.sql` checks it (the `m13b` line).
+14. `ai_runner_cron` (Phase 12, applied 2026-11-21 as `20261121162531`): `create extension if not exists pg_cron with schema pg_catalog` and `create extension if not exists pg_net with schema extensions`. The Vault secrets and the `cron.schedule` calls (§7.5) are **not** in the migration, because the URL and secret differ per environment. They are run once per environment (production before launch; never in dev, which has no reachable URL).
 
 Migrations 10–12 are applied with the Supabase MCP (`apply_migration`). Each file is saved in `supabase/migrations/` under the version `list_migrations` reports. The MCP declines destructive statements (`drop`, `delete`, `truncate`), so keep them in their own small migration and have the owner run that one in the SQL editor (as with 10b). For the same reason the full `supabase/tests/rls.sql` (which deletes its own rolled-back test rows) is run by the owner in the SQL editor; the agent runs the delete-free checks for each new migration through the MCP.
 

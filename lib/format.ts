@@ -112,6 +112,17 @@ export function formatDayLabel(value: string | Date, timeZone: string, now: numb
   ).format(new Date(`${day}T00:00:00Z`));
 }
 
+/**
+ * When a scheduled AI message goes out (PRD DET-4g): "14:30" when that is today in the business
+ * timezone, else the short weekday and the time, "Mon 14:30" (also for tomorrow). AI messages are
+ * due at most a few days ahead, so the weekday is enough. `now` is passed in so callers control time.
+ */
+export function formatScheduledAt(value: string | Date, timeZone: string, now: number): string {
+  const time = formatTime(value, timeZone);
+  const day = calendarDay(value, timeZone);
+  return day === calendarDay(now, timeZone) ? time : `${formatWeekday(day)} ${time}`;
+}
+
 /** "12 minutes", "5 hours" (up to 48 hours), then "3 days". `now` is passed in so callers control time. */
 export function formatAge(from: string | Date, now: number): string {
   const then = typeof from === "string" ? new Date(from).getTime() : from.getTime();

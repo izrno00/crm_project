@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptInviteSchema,
+  aiPreviewSchema,
   aiSettingsSchema,
   changePasswordSchema,
   emailSchema,
@@ -301,5 +302,50 @@ describe("aiSettingsSchema", () => {
     expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2000) }).success).toBe(true);
     expect(aiSettingsSchema.safeParse({ ...filled, about: "a".repeat(2001) }).success).toBe(false);
     expect(aiSettingsSchema.safeParse({ ...filled, location: "a".repeat(2001) }).success).toBe(false);
+  });
+});
+
+describe("aiPreviewSchema", () => {
+  const settings = {
+    about: "We clean homes.",
+    services: "Regular and deep cleaning.",
+    prices: "From 25 EUR per hour.",
+    workingHours: "Mon-Fri 8-16",
+    location: "",
+    contact: "",
+    faq: "",
+    extraInstructions: "",
+  };
+  const sample = { subject: "Quote", message: "How much?" };
+
+  it("accepts filled settings and a sample, and defaults the customer name to blank", () => {
+    const result = aiPreviewSchema.safeParse({ settings, sample });
+    expect(result.success).toBe(true);
+    expect(result.data?.sample.customerName).toBe("");
+  });
+
+  it("always requires the four fields, whether AI replies are on or not", () => {
+    const result = aiPreviewSchema.safeParse({ settings: { ...settings, prices: " ", about: "" }, sample });
+    expect(result.success).toBe(false);
+    const paths = result.error!.issues.map((issue) => issue.path.join("."));
+    expect(paths.sort()).toEqual(["settings.about", "settings.prices"]);
+  });
+
+  it("checks the sample against the intake limits", () => {
+    const parse = (s: Record<string, string>) => aiPreviewSchema.safeParse({ settings, sample: { ...sample, ...s } });
+    expect(parse({ subject: " " }).success).toBe(false);
+    expect(parse({ subject: "x".repeat(201) }).success).toBe(false);
+    expect(parse({ subject: "a\nb" }).success).toBe(false);
+    expect(parse({ message: "" }).success).toBe(false);
+    expect(parse({ message: "x".repeat(5001) }).success).toBe(false);
+    expect(parse({ message: "x".repeat(5000) }).success).toBe(true);
+    expect(parse({ message: "line 1\r\nline 2" }).data?.sample.message).toBe("line 1\nline 2");
+    expect(parse({ customerName: "x".repeat(201) }).success).toBe(false);
+  });
+
+  it("refuses a missing or malformed input", () => {
+    expect(aiPreviewSchema.safeParse(undefined).success).toBe(false);
+    expect(aiPreviewSchema.safeParse({ settings }).success).toBe(false);
+    expect(aiPreviewSchema.safeParse({ settings: "x", sample }).success).toBe(false);
   });
 });

@@ -1,10 +1,13 @@
 import "server-only";
+import { describeAiError } from "@/lib/ai/errors";
 import { requireBusiness } from "@/lib/dal";
 import { describeSendError } from "@/lib/email/send-errors";
 import {
   buildTimeline,
   firstNewMessageId,
+  pendingAiJob,
   TIMELINE_EVENT_TYPES,
+  type PendingAiJob,
   type TimelineItem,
 } from "@/lib/inquiry-timeline";
 import { toStatus, type InquiryStatus } from "@/lib/queries/dashboard";
@@ -36,6 +39,8 @@ export type InquiryDetail = {
   /** The connected website it came from; null when that website was removed. */
   sourceName: string | null;
   timeline: TimelineItem[];
+  /** The AI message still to come, shown after the last entry with Cancel (PRD DET-4g). */
+  pendingAiJob: PendingAiJob | null;
   /** The customer reply the "New" marker goes before, if any (PRD DET-4c). */
   firstNewMessageId: string | null;
   /** For the "Delete customer" dialog: everything that would be removed with the customer. */
@@ -54,7 +59,7 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
   if (!idSchema.safeParse(id).success) return null;
   const { supabase, business } = await requireBusiness();
 
-  const [inquiry, messages, events, sources] = await Promise.all([
+  const [inquiry, messages, events, sources, aiJobs] = await Promise.all([
     supabase
       .from("inquiries_view")
       .select(DETAIL_COLUMNS)
@@ -65,7 +70,7 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
     supabase
       .from("messages")
       .select(
-        "id, direction, status, created_at, last_attempt_at, sent_at, received_at, content, body_text, error_message, from_name, from_email, attachment_names, is_truncated",
+        "id, direction, status, created_at, last_attempt_at, sent_at, received_at, content, body_text, error_message, from_name, from_email, attachment_names, is_truncated, ai_job_id",
       )
       .eq("business_id", business.id)
       .eq("inquiry_id", id)
@@ -78,12 +83,21 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
       .in("type", [...TIMELINE_EVENT_TYPES])
       .order("created_at", { ascending: true }),
     supabase.from("inquiry_sources").select("id, name").eq("business_id", business.id),
+    // The inquiry's AI messages: scheduled, skipped, cancelled, failed or sent (PRD DET-4g). Owners
+    // can read them but never write them (DB.md §5.13).
+    supabase
+      .from("ai_jobs")
+      .select("id, kind, status, due_at, cancel_reason, skip_code, skip_reason, error_message, finished_at, updated_at, created_at")
+      .eq("business_id", business.id)
+      .eq("inquiry_id", id)
+      .order("created_at", { ascending: true }),
   ]);
 
   if (inquiry.error) throw inquiry.error;
   if (messages.error) throw messages.error;
   if (events.error) throw events.error;
   if (sources.error) throw sources.error;
+  if (aiJobs.error) throw aiJobs.error;
 
   const row = inquiry.data;
   if (!row?.id || !row.customer_id || !row.created_at) return null;
@@ -106,16 +120,23 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
   // Read after the session check and the queries, so the time is only taken at request time (lib/time.ts).
   const now = requestTime();
   // A failed reply shows a plain-language reason. The provider's raw error is mapped here, on the
-  // server, so it never reaches the page (Tech.md §9.1).
+  // server, so it never reaches the page (Tech.md §9.1). The same holds for AI messages: a failed
+  // AI message has a provider error, and a failed AI job without a message has an AI error.
   const messageRows = (messages.data ?? []).map((m) => ({
     ...m,
     error_message: m.status === "failed" ? describeSendError(m.error_message) : null,
+  }));
+  const jobsWithMessage = new Set(messageRows.map((m) => m.ai_job_id));
+  const aiJobRows = (aiJobs.data ?? []).map((job) => ({
+    ...job,
+    error_message:
+      job.status === "failed" && !jobsWithMessage.has(job.id) ? describeAiError(job.error_message) : null,
   }));
   const customerName = row.customer_name ?? "";
   const customerEmail = row.customer_email ?? "";
   const isUnread = row.is_unread ?? false;
   const clock = new Date(row.last_customer_message_at ?? row.created_at).getTime();
-  const timeline = buildTimeline(messageRows, events.data ?? [], now, customerEmail);
+  const timeline = buildTimeline(messageRows, events.data ?? [], now, customerEmail, aiJobRows);
 
   return {
     id: row.id,
@@ -136,6 +157,7 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
     ),
     sourceName: (sources.data ?? []).find((s) => s.id === row.source_id)?.name ?? null,
     timeline,
+    pendingAiJob: pendingAiJob(aiJobRows, messageRows),
     firstNewMessageId: firstNewMessageId(timeline, isUnread, row.seen_until),
     customerInquiryCount: inquiryCount.count ?? 0,
     customerMessageCount: messageCount.count ?? 0,

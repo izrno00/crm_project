@@ -180,6 +180,60 @@ export const aiSettingsSchema = z
 
 export type AiSettingsInput = z.infer<typeof aiSettingsSchema>;
 
+// "Try it" (PRD AI-6, Tech.md §18.2): the business information currently in the form, saved or
+// not, and a sample inquiry. The AI needs the four required fields to write anything, so they
+// must be filled even while AI replies are off. The sample follows the intake limits
+// (lib/intake/schema.ts): subject ≤ 200 characters without line breaks, message ≤ 5,000.
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const MESSAGE_CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+export const aiPreviewSchema = z.object({
+  settings: z
+    .object({
+      about: aiText,
+      services: aiText,
+      prices: aiText,
+      workingHours: aiText,
+      location: aiText,
+      contact: aiText,
+      faq: aiText,
+      extraInstructions: aiText,
+    })
+    .superRefine((settings, ctx) => {
+      for (const field of missingRequiredFields(settings)) {
+        ctx.addIssue({ code: "custom", path: [field], message: v.aiFieldRequired });
+      }
+    }),
+  sample: z.object({
+    customerName: z
+      .string()
+      .trim()
+      .max(200, v.aiSampleNameTooLong)
+      .refine((value) => !CONTROL_CHARS.test(value), v.aiSampleNameTooLong)
+      .optional()
+      .default(""),
+    subject: z
+      .string()
+      .trim()
+      .min(1, v.aiSampleSubjectRequired)
+      .max(200, v.aiSampleSubjectTooLong)
+      .refine((value) => !CONTROL_CHARS.test(value), v.aiSampleSubjectInvalid),
+    message: z
+      .string()
+      .transform(normalizeNewlines)
+      .pipe(
+        z
+          .string()
+          .trim()
+          .min(1, v.aiSampleMessageRequired)
+          .max(5000, v.aiSampleMessageTooLong)
+          .refine((value) => !MESSAGE_CONTROL_CHARS.test(value), v.aiSampleMessageInvalid),
+      ),
+  }),
+});
+
+export type AiPreviewInput = z.input<typeof aiPreviewSchema>;
+
 // The inquiry list's search params (Tech.md §11.3). Anything invalid falls back to its default
 // on its own, so a hand-edited URL never breaks the page. A repeated param (?page=2&page=3)
 // uses its first value.

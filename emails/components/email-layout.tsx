@@ -12,6 +12,21 @@ const colors = {
   border: "#e3e6e3",
 };
 
+// Noto Sans, the app's typeface. Clients that load web fonts (Apple Mail, iOS, Outlook for Mac)
+// use it; the rest (Gmail, Outlook for Windows) fall back to Helvetica or Arial.
+export const emailFont = "'Noto Sans', Helvetica, Arial, sans-serif";
+
+export function EmailFontHead() {
+  return (
+    <Head>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap"
+      />
+    </Head>
+  );
+}
+
 export function EmailLayout({
   brand,
   preview,
@@ -25,9 +40,9 @@ export function EmailLayout({
 }) {
   return (
     <Html lang="en">
-      <Head />
+      <EmailFontHead />
       <Preview>{preview}</Preview>
-      <Body style={{ backgroundColor: colors.background, margin: 0, padding: "32px 0", fontFamily: "Helvetica, Arial, sans-serif" }}>
+      <Body style={{ backgroundColor: colors.background, margin: 0, padding: "32px 0", fontFamily: emailFont }}>
         <Container style={{ maxWidth: 560, margin: "0 auto", padding: "0 16px" }}>
           <Text style={{ fontSize: 20, fontWeight: 600, color: colors.text, margin: "0 0 16px" }}>{brand}</Text>
           <Section style={{ backgroundColor: colors.card, border: `1px solid ${colors.border}`, borderRadius: 16, padding: 28 }}>

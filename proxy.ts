@@ -9,7 +9,8 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Skip static assets, image optimization files, the public intake API and webhooks.
-    "/((?!_next/static|_next/image|favicon.ico|api/v1/|api/webhooks/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // Skip static assets, image optimization files, the public intake API, webhooks and the AI
+    // runner's cron route (Tech.md §3).
+    "/((?!_next/static|_next/image|favicon.ico|api/v1/|api/webhooks/|api/cron/|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

@@ -53,27 +53,29 @@ async function DashboardSections() {
   return (
     <>
       {/* From lg up the left card sets the row height. The right card is taken out of the flow
-          (absolute, filling its cell) so it matches that height and scrolls its list if needed. */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+          (absolute, filling its cell) so it matches that height and scrolls its list if needed.
+          `grid-cols-1` and `min-w-0` keep the cells at the screen width on phones: without them
+          the chart and the truncated rows push the column wider than the viewport. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 lg:col-span-2">
           <Suspense fallback={<CardSkeleton className="h-96" />}>
             <ActivitySection />
           </Suspense>
         </div>
-        <div className="lg:relative lg:*:absolute lg:*:inset-0">
+        <div className="min-w-0 lg:relative lg:*:absolute lg:*:inset-0">
           <Suspense fallback={<CardSkeleton className="h-96 lg:h-auto" />}>
             <NeedsAttention />
           </Suspense>
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 lg:col-span-2">
           <Suspense fallback={<CardSkeleton className="h-96" />}>
             <RecentInquiries />
           </Suspense>
         </div>
-        <div className="lg:relative lg:*:absolute lg:*:inset-0">
+        <div className="min-w-0 lg:relative lg:*:absolute lg:*:inset-0">
           <Suspense fallback={<CardSkeleton className="h-96 lg:h-auto" />}>
             <ActivityFeed />
           </Suspense>

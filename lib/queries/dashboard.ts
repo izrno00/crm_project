@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { toActivityEvent } from "@/lib/activity-feed";
 import { requireBusiness } from "@/lib/dal";
 
 // Dashboard reads (Tech.md §11.2). Every query runs with the signed-in owner's own client, so
@@ -146,28 +147,24 @@ export type ActivityEvent = {
   inquiryId: string;
   customerName: string;
   subject: string;
+  /** The event's message was written by the AI (`messages.ai_job_id` is set; PRD AI-27). */
+  byAi: boolean;
 };
 
 // The last 6 events for the business (DASH-5). Six rows is what fits the card without scrolling.
+// The event's message is embedded for its `ai_job_id`, so a sent AI message reads "AI replied to
+// {name}" (PRD AI-27, Tech.md §11.2).
 export async function getActivityFeed(): Promise<ActivityEvent[]> {
   const { supabase, business } = await requireBusiness();
   const { data, error } = await supabase
     .from("inquiry_events")
-    .select("id, type, created_at, inquiry_id, inquiry:inquiries(customer_name, subject)")
+    .select(
+      "id, type, created_at, inquiry_id, inquiry:inquiries(customer_name, subject), message:messages(ai_job_id)",
+    )
     .eq("business_id", business.id)
     .order("created_at", { ascending: false })
     .limit(6);
   if (error) throw error;
 
-  return (data ?? []).map((row) => {
-    const inquiry = Array.isArray(row.inquiry) ? row.inquiry[0] : row.inquiry;
-    return {
-      id: row.id,
-      type: row.type,
-      createdAt: row.created_at,
-      inquiryId: row.inquiry_id,
-      customerName: inquiry?.customer_name ?? "",
-      subject: inquiry?.subject ?? "",
-    };
-  });
+  return (data ?? []).map(toActivityEvent);
 }

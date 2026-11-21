@@ -8,11 +8,12 @@ import {
   RiMailCheckLine,
   RiMailCloseLine,
   RiReplyLine,
+  RiSparkling2Line,
 } from "@remixicon/react";
-import type { EventType } from "@/lib/queries/dashboard";
+import type { FeedEntryKind } from "@/lib/activity-feed";
 
-// One icon per inquiry event type, shared by the dashboard's activity feed and the inquiry timeline.
-export const eventIcons: Record<EventType, ReactNode> = {
+// One icon per inquiry event type, plus the AI reply (PRD AI-27), for the dashboard's activity feed.
+export const eventIcons: Record<FeedEntryKind, ReactNode> = {
   received: <RiMailAddLine />,
   reply_sent: <RiMailCheckLine />,
   reply_failed: <RiMailCloseLine />,
@@ -21,4 +22,5 @@ export const eventIcons: Record<EventType, ReactNode> = {
   archived: <RiArchiveLine />,
   restored: <RiInboxUnarchiveLine />,
   customer_replied: <RiReplyLine />,
+  ai_replied: <RiSparkling2Line />,
 };

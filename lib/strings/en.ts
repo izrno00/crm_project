@@ -26,6 +26,13 @@ export const en = {
     aiFieldRequired: "Fill this in to use AI replies.",
     aiDelayInvalid: "Choose a reply delay from the list.",
     aiFollowUpsInvalid: "Choose how many follow-ups to send.",
+    aiSampleNameTooLong: "Use a customer name of at most 200 characters, on one line.",
+    aiSampleSubjectRequired: "Enter a subject for the sample inquiry.",
+    aiSampleSubjectTooLong: "Use a subject of at most 200 characters.",
+    aiSampleSubjectInvalid: "Write the subject on one line.",
+    aiSampleMessageRequired: "Enter a message for the sample inquiry.",
+    aiSampleMessageTooLong: "Use a message of at most 5,000 characters.",
+    aiSampleMessageInvalid: "The message contains characters that aren't allowed.",
   },
 
   auth: {
@@ -240,6 +247,7 @@ export const en = {
         archived: (name: string) => `Archived ${name}'s inquiry`,
         restored: (name: string) => `Restored ${name}'s inquiry`,
         customer_replied: (name: string) => `${name} replied`,
+        ai_replied: (name: string) => `AI replied to ${name}`,
       },
     },
     empty: {
@@ -366,6 +374,73 @@ export const en = {
         restoredByCustomer: "Restored because the customer replied",
         // AI replies and follow-ups (PRD DET-4g, Tech.md §18.6).
         ai: {
+          // Which AI message an entry is about, as it starts a sentence ("AI follow-up 1 cancelled: …").
+          names: {
+            reply: "AI reply",
+            follow_up_1: "AI follow-up 1",
+            follow_up_2: "AI follow-up 2",
+          },
+          // Said to screen readers before an AI bubble (the colour shows it to everyone else).
+          wrote: {
+            reply: "AI wrote:",
+            follow_up_1: "AI follow-up 1:",
+            follow_up_2: "AI follow-up 2:",
+          },
+          // The status line under a sent AI message.
+          sentBy: {
+            reply: "Sent by AI",
+            follow_up_1: "Follow-up 1 by AI",
+            follow_up_2: "Follow-up 2 by AI",
+          },
+          // A failed AI message whose job will try again (PRD AI-24); not final, so not red.
+          willRetry: "Flowdesk will try again automatically",
+          // The row after the last entry while an AI message is still to come (PRD DET-4g).
+          scheduled: (name: string, when: string) => `${name} scheduled for ${when}`,
+          writing: {
+            reply: "AI is writing the reply…",
+            follow_up_1: "AI is writing follow-up 1…",
+            follow_up_2: "AI is writing follow-up 2…",
+          },
+          sending: {
+            reply: "AI is sending the reply…",
+            follow_up_1: "AI is sending follow-up 1…",
+            follow_up_2: "AI is sending follow-up 2…",
+          },
+          cancel: "Cancel",
+          cancelDialog: {
+            title: (name: string) => `Cancel this ${name}?`,
+            description: "It won't be scheduled again.",
+            keep: "Keep it",
+            confirm: (name: string) => `Cancel ${name}`,
+          },
+          cancelled: (name: string) => `${name} cancelled.`,
+          alreadyDone: "This AI message was already sent or cancelled.",
+          // Chips for AI messages that were not sent (PRD DET-4g, AI-19, AI-25). The first reply says
+          // "AI didn't reply"; a follow-up names itself.
+          skipped: {
+            reply: "AI didn't reply",
+            follow_up_1: "AI didn't send follow-up 1",
+            follow_up_2: "AI didn't send follow-up 2",
+          },
+          skipReasons: {
+            daily_limit: "daily AI limit reached",
+            ai_refused: "the AI declined to write it",
+          },
+          cancelledChip: (name: string) => `${name} cancelled`,
+          cancelReasons: {
+            manual_reply: "you replied",
+            manual_message: "you sent a message",
+            customer_reply: "the customer replied",
+            marked_answered: "marked as answered",
+            archived: "inquiry archived",
+            owner_cancelled: "you cancelled it",
+            ai_turned_off: "AI replies turned off",
+            business_suspended: "business suspended",
+            follow_ups_reduced: "follow-ups setting lowered",
+          },
+          failedChip: (name: string) => `${name} failed`,
+          // "AI reply cancelled" + ": you replied".
+          withReason: (text: string, reason: string | null) => (reason ? `${text}: ${reason}` : text),
           // Plain-language reasons for an AI message that could not be written (PRD AI-24). The
           // raw error is stored in `ai_jobs.error_message` but never shown (Tech.md §14).
           errors: {
@@ -462,6 +537,7 @@ export const en = {
     unavailable: "The email provider couldn't be reached. Please retry.",
     rejected:
       "The email provider didn't accept this email. Retry, or contact your administrator if it keeps failing.",
+    unconfirmed: "Flowdesk couldn't confirm this message was sent. It may have reached the customer.",
   },
 
   settings: {
@@ -574,6 +650,26 @@ export const en = {
       errors: {
         generic: "Something went wrong. Please try again.",
         fix: "Please fix the fields marked below.",
+      },
+      // "Try it" (PRD AI-6, Tech.md §18.2).
+      preview: {
+        title: "Try it",
+        description:
+          "See the reply the AI would write to a sample inquiry, using the information above, saved or not. Nothing is sent or saved.",
+        subject: "Subject",
+        message: "Message",
+        // A ready-made example (PRD AI-6). The owner can change it.
+        exampleSubject: "Quote request",
+        exampleMessage:
+          "Hi, I'd like to know roughly how much your service would cost and when you could fit me in. Thanks!",
+        submit: "Try it",
+        working: "Writing…",
+        resultTitle: "The AI would reply:",
+        skipped: (reason: string) => `The AI would not reply: ${reason}`,
+        note: "When the AI sends a real reply, your signature and the note “This reply was prepared with the help of AI.” are added below it.",
+        missingHint: (labels: readonly string[]) =>
+          `To try it, fill in ${new Intl.ListFormat("en-GB", { type: "conjunction" }).format(labels)}.`,
+        limit: "You've used all your previews for this hour. Please try again later.",
       },
     },
   },

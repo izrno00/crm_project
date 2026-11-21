@@ -5,7 +5,9 @@ import type { Database } from "@/lib/database.types";
 // Secret-key client. It BYPASSES Row Level Security (Tech.md §5.1).
 //
 // Allowed uses: (1) the public intake route, (2) the /admin area, (3) message writes for
-// replies, (4) the notification job, (5) dev seeding.
+// replies, (4) the notification job, (5) dev seeding, (6) the inbound webhook pipeline, (7) the
+// AI runner (lib/ai/runner.ts, authorised by CRON_SECRET), and the "Try it" preview's rate limit
+// (`check_rate_limit` is service-role only).
 //
 // Rules:
 // - Import it only from server-only modules.

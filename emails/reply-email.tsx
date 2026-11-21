@@ -1,5 +1,5 @@
-import { Body, Container, Head, Hr, Html, Img, Preview, Section, Text, render } from "@react-email/components";
-import { emailColors } from "@/emails/components/email-layout";
+import { Body, Container, Hr, Html, Img, Preview, Section, Text, render } from "@react-email/components";
+import { EmailFontHead, emailColors, emailFont } from "@/emails/components/email-layout";
 import {
   buildReplyText,
   normalizeNewlines,
@@ -22,7 +22,6 @@ export type ReplyEmailProps = {
 
 const PREVIEW_LENGTH = 120;
 
-const font = "Helvetica, Arial, sans-serif";
 const paragraph = {
   fontSize: 15,
   lineHeight: "23px",
@@ -37,9 +36,9 @@ export function ReplyEmail({ businessName, logoUrl, parts }: ReplyEmailProps) {
 
   return (
     <Html lang="en">
-      <Head />
+      <EmailFontHead />
       <Preview>{preview}</Preview>
-      <Body style={{ backgroundColor: "#ffffff", margin: 0, padding: "24px 0", fontFamily: font }}>
+      <Body style={{ backgroundColor: "#ffffff", margin: 0, padding: "24px 0", fontFamily: emailFont }}>
         <Container style={{ maxWidth: 600, margin: "0 auto", padding: "0 20px" }}>
           <Section style={{ borderBottom: `1px solid ${emailColors.border}`, paddingBottom: 16, marginBottom: 24 }}>
             {logoUrl ? (

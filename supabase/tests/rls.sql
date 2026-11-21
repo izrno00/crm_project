@@ -35,9 +35,10 @@
 --   m13 follow_ups=1: f1=sent f2=none follow_ups=0: after_ai_reply(reply,f1)=sent,none after_manual_reply(reply,f1)=cancelled(manual_reply),none
 --   m13 B: read_A_settings=0 update_A_settings=0 read_A_jobs=0 cancel_A_job=false A_job_after=scheduled
 --   m13 cancel: customer_reply f1=cancelled(customer_reply) marked_answered reply=cancelled(marked_answered) archived reply=cancelled(archived) jobs_after_restore=1 owner_cancel=true again=false reply=cancelled(owner_cancelled) | sending: mark_answered=true cancel_ai_job=false job=sending
---   m13 claim: reclaimed_expired=2 other_A_jobs_claimed=0 after(status,attempts)=running,2;running,2
+--   m13 claim: reclaimed_expired=2 other_A_jobs_claimed=0 after(status,attempts)=running,2;sending,2
 --   m13 off: scheduled=cancelled(ai_turned_off) running=cancelled(ai_turned_off) lease_cleared=true sending=sending pending_left=0 sent_after_off(reply,f1)=sent,none
 --   m13 anon: select ai_jobs=denied select ai_settings=denied cancel_ai_job=denied claim_ai_jobs=denied
+--   m13b reclaim: sending(status,attempts,lease_5min)=sending,2,true cancel_ai_job=false customer_reply=sending sent_after(reply,f1)=sent,scheduled | sent_on_cancelled: job=sent reason_cleared=true f1=none answered=true | late_success_after_failed(reply,f1)=sent,scheduled
 
 do $$
 declare
@@ -60,6 +61,8 @@ declare
   v_off     uuid;
   v_ai1 uuid; v_ai2 uuid; v_ai3 uuid; v_ai4 uuid; v_ai5 uuid; v_ai6 uuid; v_ai7 uuid;
   v_ai8 uuid; v_ai9 uuid; v_ai10 uuid; v_ai11 uuid; v_ai12 uuid; v_ai13 uuid;
+  -- migration 13b (ai_reclaim_fix)
+  v_ai14 uuid; v_ai15 uuid; v_ai16 uuid;
   v_job     uuid;
   v_job2    uuid;
   v_msg2    uuid;
@@ -526,6 +529,45 @@ begin
   begin perform public.claim_ai_jobs(1); rep := rep || ' claim_ai_jobs=ALLOWED(BAD)';
   exception when insufficient_privilege then rep := rep || ' claim_ai_jobs=denied'; end;
   execute 'reset role';
+
+  -- Migration 13b (ai_reclaim_fix, DB.md §7.2, §7.4) ---------------------
+  -- AI back on (it was turned off above), as postgres
+  update public.business_ai_settings set enabled = true where business_id = v_biz_a;
+  -- A job whose lease expired while 'sending' is reclaimed but stays 'sending', so nothing cancels it
+  v_ai14 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q14', 'm', null, null, null);
+  v_job  := pg_temp.m13_id(v_ai14, 'reply');
+  update public.ai_jobs set status = 'sending', attempt_count = 1, locked_until = now() - interval '1 minute' where id = v_job;
+  perform 1 from public.claim_ai_jobs(1000) c where c.business_id = v_biz_a;
+  select * into r from public.ai_jobs where id = v_job;
+  rep := rep || E'\nm13b reclaim: sending(status,attempts,lease_5min)=' || r.status || ',' || r.attempt_count
+             || ',' || (r.locked_until = now() + interval '5 minutes');
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  v_ok := public.cancel_ai_job(v_job);
+  execute 'reset role';
+  rep := rep || ' cancel_ai_job=' || v_ok;
+  perform private.cancel_ai_jobs(v_ai14, 'customer_reply');
+  rep := rep || ' customer_reply=' || pg_temp.m13_job(v_ai14, 'reply');
+  perform pg_temp.m13_send(v_ai14, v_job, null);
+  rep := rep || ' sent_after(reply,f1)=' || pg_temp.m13_job(v_ai14, 'reply') || ',' || pg_temp.m13_job(v_ai14, 'follow_up_1');
+  -- A delivered AI message whose job was cancelled meanwhile is still recorded: the job is sent,
+  -- its reason cleared, and no follow-up is scheduled (the owner or the customer had acted)
+  v_ai15 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q15', 'm', null, null, null);
+  v_job  := pg_temp.m13_id(v_ai15, 'reply');
+  update public.ai_jobs set status = 'cancelled', cancel_reason = 'customer_reply', finished_at = now() where id = v_job;
+  begin
+    perform pg_temp.m13_send(v_ai15, v_job, null);
+    rep := rep || ' | sent_on_cancelled: job=' || pg_temp.m13_job(v_ai15, 'reply')
+               || ' reason_cleared=' || (select cancel_reason is null from public.ai_jobs where id = v_job)
+               || ' f1=' || pg_temp.m13_job(v_ai15, 'follow_up_1')
+               || ' answered=' || (select answered_at is not null from public.inquiries where id = v_ai15);
+  exception when others then rep := rep || ' | sent_on_cancelled=ERROR(BAD:' || sqlstate || ')'; end;
+  -- A late success after the runner gave the job up as 'failed' counts as a normal AI send
+  v_ai16 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q16', 'm', null, null, null);
+  v_job  := pg_temp.m13_id(v_ai16, 'reply');
+  update public.ai_jobs set status = 'failed', error_message = 'delivery_unconfirmed: test', finished_at = now() where id = v_job;
+  perform pg_temp.m13_send(v_ai16, v_job, null);
+  rep := rep || ' | late_success_after_failed(reply,f1)=' || pg_temp.m13_job(v_ai16, 'reply') || ',' || pg_temp.m13_job(v_ai16, 'follow_up_1');
 
   -- Always roll back
   raise exception E'SMOKE TEST (rolled back)\n%', rep;

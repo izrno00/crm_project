@@ -67,3 +67,13 @@ describe("describeSendError", () => {
     expect(describeSendError("something odd")).toBe(t.rejected);
   });
 });
+
+describe("describeSendError for an AI message given up while stuck in 'sending'", () => {
+  it("says the delivery couldn't be confirmed (Tech.md §18.4)", () => {
+    const raw = formatProviderError({ name: "delivery_unconfirmed", message: "no delivery result after 4 attempts" });
+    expect(describeSendError(raw)).toBe(t.unconfirmed);
+    expect(t.unconfirmed).toBe(
+      "Flowdesk couldn't confirm this message was sent. It may have reached the customer.",
+    );
+  });
+});

@@ -1,14 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AiSettingsForm } from "@/components/settings/ai-settings-form";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { aiBusinessInfoFromRow } from "@/lib/ai/settings";
 import { requireBusiness } from "@/lib/dal";
-import { en } from "@/lib/strings/en";
 
 export const metadata: Metadata = { title: "AI replies settings" };
-
-const t = en.settings.ai;
 
 // The AI replies settings tab (PRD AI-1 to AI-7, Tech.md §11.5 and §18.2).
 export default function AiSettingsPage() {
@@ -44,23 +40,16 @@ async function AiSettingsContent() {
 
   const row = settings.data;
 
+  // The form renders the settings card and the "Try it" card, which reads the form's unsaved values.
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t.cardTitle}</CardTitle>
-        <CardDescription>{t.cardDescription}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <AiSettingsForm
-          defaults={{
-            enabled: row.enabled,
-            replyDelayMinutes: row.reply_delay_minutes,
-            followUpCount: row.follow_up_count,
-            ...aiBusinessInfoFromRow(row),
-          }}
-          pendingJobs={pending.count ?? 0}
-        />
-      </CardContent>
-    </Card>
+    <AiSettingsForm
+      defaults={{
+        enabled: row.enabled,
+        replyDelayMinutes: row.reply_delay_minutes,
+        followUpCount: row.follow_up_count,
+        ...aiBusinessInfoFromRow(row),
+      }}
+      pendingJobs={pending.count ?? 0}
+    />
   );
 }

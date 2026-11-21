@@ -35,6 +35,9 @@ export function describeSendError(raw: string | null): string {
   if (message.includes("testing emails") || message.includes("your own email")) return t.testing;
 
   switch (name) {
+    // Set by the AI runner when a message stuck in "sending" is given up (Tech.md §18.4).
+    case "delivery_unconfirmed":
+      return t.unconfirmed;
     case "invalid_from_address":
       return t.sender;
     case "rate_limit_exceeded":

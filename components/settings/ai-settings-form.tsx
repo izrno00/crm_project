@@ -3,7 +3,9 @@
 import { startTransition, useActionState, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "@/components/auth/submit-button";
+import { AiPreviewCard } from "@/components/settings/ai-preview-card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -113,103 +115,127 @@ export function AiSettingsForm({ defaults, pendingJobs }: Props) {
   const switchDisabled = !values.enabled && missing.length > 0;
   const fieldErrors = state?.ok === false ? state.fieldErrors : undefined;
 
+  const info: AiBusinessInfo = {
+    about: values.about,
+    services: values.services,
+    prices: values.prices,
+    workingHours: values.workingHours,
+    location: values.location,
+    contact: values.contact,
+    faq: values.faq,
+    extraInstructions: values.extraInstructions,
+  };
+
   return (
-    // Submitted from onSubmit inside a transition rather than with `action`, so React doesn't reset
-    // the form afterwards. A reset unchecks the Switch's hidden native checkbox while the state
-    // still says "on", and the next click on the switch would then be swallowed. Every field here
-    // is controlled, so there is nothing for a reset to do anyway.
-    <form
-      noValidate
-      className="flex flex-col gap-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const formData = new FormData(event.currentTarget);
-        startTransition(() => formAction(formData));
-      }}
-    >
-      {state?.message && !state.ok ? (
-        <Alert variant="destructive">
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
-      ) : null}
-
-      <FieldGroup>
-        <Field orientation="horizontal" data-disabled={switchDisabled || undefined}>
-          <Switch
-            id={`${id}-enabled`}
-            checked={values.enabled}
-            onCheckedChange={(checked) => set("enabled", checked)}
-            disabled={switchDisabled}
-            aria-describedby={`${id}-enabled-help${missingHint ? ` ${id}-enabled-missing` : ""}`}
-          />
-          <FieldContent>
-            <FieldLabel htmlFor={`${id}-enabled`}>{t.enabled}</FieldLabel>
-            <FieldDescription id={`${id}-enabled-help`}>{t.enabledHelp}</FieldDescription>
-            {missingHint ? (
-              <FieldDescription id={`${id}-enabled-missing`} className="text-foreground">
-                {missingHint}
-              </FieldDescription>
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t.cardTitle}</CardTitle>
+          <CardDescription>{t.cardDescription}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {/* Submitted from onSubmit inside a transition rather than with `action`, so React doesn't
+              reset the form afterwards. A reset unchecks the Switch's hidden native checkbox while the
+              state still says "on", and the next click on the switch would then be swallowed. Every
+              field here is controlled, so there is nothing for a reset to do anyway. */}
+          <form
+            noValidate
+            className="flex flex-col gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const formData = new FormData(event.currentTarget);
+              startTransition(() => formAction(formData));
+            }}
+          >
+            {state?.message && !state.ok ? (
+              <Alert variant="destructive">
+                <AlertDescription>{state.message}</AlertDescription>
+              </Alert>
             ) : null}
-            {values.enabled && pendingJobs > 0 ? (
-              <FieldDescription className="text-foreground">{t.cancelNote(pendingJobs)}</FieldDescription>
-            ) : null}
-          </FieldContent>
-          <input type="hidden" name="enabled" value={values.enabled ? "on" : "off"} />
-        </Field>
 
-        <div className="grid gap-5 sm:grid-cols-2">
-          <ChoiceField
-            id={`${id}-delay`}
-            name="replyDelayMinutes"
-            label={t.delay}
-            help={t.delayHelp}
-            items={delayItems}
-            value={values.replyDelayMinutes}
-            onValueChange={(value) => set("replyDelayMinutes", value)}
-            errors={fieldErrors?.replyDelayMinutes}
-          />
-          <ChoiceField
-            id={`${id}-follow-ups`}
-            name="followUpCount"
-            label={t.followUps}
-            help={t.followUpsHelp}
-            items={followUpItems}
-            value={values.followUpCount}
-            onValueChange={(value) => set("followUpCount", value)}
-            errors={fieldErrors?.followUpCount}
-          />
-        </div>
-      </FieldGroup>
+            <FieldGroup>
+              <Field orientation="horizontal" data-disabled={switchDisabled || undefined}>
+                <Switch
+                  id={`${id}-enabled`}
+                  checked={values.enabled}
+                  onCheckedChange={(checked) => set("enabled", checked)}
+                  disabled={switchDisabled}
+                  aria-describedby={`${id}-enabled-help${missingHint ? ` ${id}-enabled-missing` : ""}`}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor={`${id}-enabled`}>{t.enabled}</FieldLabel>
+                  <FieldDescription id={`${id}-enabled-help`}>{t.enabledHelp}</FieldDescription>
+                  {missingHint ? (
+                    <FieldDescription id={`${id}-enabled-missing`} className="text-foreground">
+                      {missingHint}
+                    </FieldDescription>
+                  ) : null}
+                  {values.enabled && pendingJobs > 0 ? (
+                    <FieldDescription className="text-foreground">{t.cancelNote(pendingJobs)}</FieldDescription>
+                  ) : null}
+                </FieldContent>
+                <input type="hidden" name="enabled" value={values.enabled ? "on" : "off"} />
+              </Field>
 
-      <FieldSeparator />
+              <div className="grid gap-5 sm:grid-cols-2">
+                <ChoiceField
+                  id={`${id}-delay`}
+                  name="replyDelayMinutes"
+                  label={t.delay}
+                  help={t.delayHelp}
+                  items={delayItems}
+                  value={values.replyDelayMinutes}
+                  onValueChange={(value) => set("replyDelayMinutes", value)}
+                  errors={fieldErrors?.replyDelayMinutes}
+                />
+                <ChoiceField
+                  id={`${id}-follow-ups`}
+                  name="followUpCount"
+                  label={t.followUps}
+                  help={t.followUpsHelp}
+                  items={followUpItems}
+                  value={values.followUpCount}
+                  onValueChange={(value) => set("followUpCount", value)}
+                  errors={fieldErrors?.followUpCount}
+                />
+              </div>
+            </FieldGroup>
 
-      {/* PRD AI-2: the business information the AI writes from. */}
-      <FieldSet>
-        <FieldLegend>{t.businessInfo}</FieldLegend>
-        <FieldDescription>{t.businessInfoHelp}</FieldDescription>
-        <FieldGroup>
-          {TEXT_FIELDS.map((field) => (
-            <TextAreaField
-              key={field}
-              id={`${id}-${field}`}
-              name={field}
-              label={t.fields[field].label}
-              help={t.fields[field].help}
-              optional={!(AI_REQUIRED_FIELDS as readonly string[]).includes(field)}
-              value={values[field]}
-              onChange={(value) => set(field, value)}
-              errors={fieldErrors?.[field]}
-            />
-          ))}
-        </FieldGroup>
-      </FieldSet>
+            <FieldSeparator />
 
-      <div>
-        <SubmitButton pending={pending} fullWidth={false}>
-          {t.submit}
-        </SubmitButton>
-      </div>
-    </form>
+            {/* PRD AI-2: the business information the AI writes from. */}
+            <FieldSet>
+              <FieldLegend>{t.businessInfo}</FieldLegend>
+              <FieldDescription>{t.businessInfoHelp}</FieldDescription>
+              <FieldGroup>
+                {TEXT_FIELDS.map((field) => (
+                  <TextAreaField
+                    key={field}
+                    id={`${id}-${field}`}
+                    name={field}
+                    label={t.fields[field].label}
+                    help={t.fields[field].help}
+                    optional={!(AI_REQUIRED_FIELDS as readonly string[]).includes(field)}
+                    value={values[field]}
+                    onChange={(value) => set(field, value)}
+                    errors={fieldErrors?.[field]}
+                  />
+                ))}
+              </FieldGroup>
+            </FieldSet>
+
+            <div>
+              <SubmitButton pending={pending} fullWidth={false}>
+                {t.submit}
+              </SubmitButton>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* PRD AI-6: uses the values currently in the form, saved or not. */}
+      <AiPreviewCard info={info} />
+    </>
   );
 }
 

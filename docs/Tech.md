@@ -4,8 +4,8 @@
 |---|---|
 | Audience | Developers working on Flowdesk |
 | Related | [PRD.md](PRD.md) (what and why), [DB.md](DB.md) (database schema, RLS, functions) |
-| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5). Phase 12 (AI replies and follow-ups, §18) agreed and documented 2026-11-20, **not built** |
-| Last updated | 2026-11-20 |
+| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5). Phase 12 (AI replies and follow-ups, §18) agreed 2026-11-20 and built in dev 2026-11-21 (migrations 13–14 applied, AI checklist passed); its production setup (env vars, the cron job and Vault secrets) is done before launch |
+| Last updated | 2026-11-21 |
 
 > **Before writing code:** this project uses **Next.js 16**, which differs from older versions. Read the relevant guide in `node_modules/next/dist/docs/` first (see `AGENTS.md`). The guides most relevant here:
 > - `01-app/02-guides/authentication-with-cache-components.md`
@@ -77,7 +77,7 @@ The system has two independent parts:
 | Primitives | `@base-ui/react` | ^1.9 | The shadcn preset builds on Base UI (not Radix). Example: `components/ui/button.tsx` |
 | Icons | `@remixicon/react` | ^4.9 | |
 | Class utilities | `class-variance-authority`, `cn` | | `cn` is shadcn's compiled replacement for clsx + tailwind-merge (`lib/utils.ts` re-exports it) |
-| Fonts | `next/font/google` | | Noto Sans → `--font-sans`, EB Garamond → `--font-heading`, Geist Mono → `--font-mono` (set in `app/layout.tsx`) |
+| Fonts | `next/font/google` | | Noto Sans only → `--font-sans` (set in `app/layout.tsx`). `--font-heading` and `--font-mono` both point to it in `app/globals.css`, so every `font-heading` / `font-mono` utility renders Noto Sans |
 | Supabase | `@supabase/ssr` ^0.12, `@supabase/supabase-js` ^2.119 | | Browser, server and proxy clients in `utils/supabase/` |
 | Email | `resend` | ^6.37 | `utils/resend/client.ts`: lazy client plus a `sendEmail()` wrapper. The SDK supports `headers`, `bcc`, `replyTo`, `react` templates, `idempotencyKey`, and receiving (inbound) emails |
 | Safety | `server-only` | | Marks server-only modules |
@@ -852,8 +852,8 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 | `INBOUND_EMAIL_DOMAIN` | server | exists (dev, 2026-11-20) | The receiving domain for reply addresses (`reply+{token}@…`). Dev: Resend's `*.resend.app` domain. Prod: `inbound.<domain>`. Empty = replies fall back to the business's address and nothing is imported |
 | `RESEND_FULL_ACCESS_KEY` | server | exists (dev) | Full-access Resend key, used **only** by the inbound pipeline to read received emails (`getResendFullAccess()`, §10.1) |
 | `RESEND_WEBHOOK_SECRET` | server | exists (dev) | `whsec_…` signing secret of the `email.received` webhook. Dev: generated locally for `simulate:inbound`, replaced by the real `signing_secret` when a webhook is created |
-| `ANTHROPIC_API_KEY` | server | **add** (Phase 12) | Flowdesk's Anthropic key, read only by `lib/ai/client.ts` |
-| `CRON_SECRET` | server | **add** (Phase 12) | Random 32+ byte secret. The AI runner route accepts only `Authorization: Bearer {CRON_SECRET}`. The same value is stored in that environment's Supabase Vault as `ai_runner_secret` (DB.md §7.5) |
+| `ANTHROPIC_API_KEY` | server | exists (dev, 2026-11-21) | Flowdesk's Anthropic key, read only by `lib/ai/client.ts` |
+| `CRON_SECRET` | server | exists (dev, 2026-11-21) | Random 32+ byte secret. The AI runner route accepts only `Authorization: Bearer {CRON_SECRET}`. The same value is stored in that environment's Supabase Vault as `ai_runner_secret` (DB.md §7.5) |
 | `AI_DAILY_LIMIT` | server | optional (Phase 12) | Max AI messages per business per 24 hours. Default `100` (PRD AI-25) |
 | `AI_PREVIEW_LIMIT` | server | optional (Phase 12) | Max "Try it" previews per business per hour. Default `20` |
 
@@ -1004,7 +1004,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | 9 | Polish and launch: responsive and empty/loading/error states, landing page, prod project, Resend domain and SMTP, **receiving domain `inbound.<domain>` and the production webhook**, Vercel env, first admin | Full manual checklist passes on production |
 | 10 | **Follow-up replies** (agreed 2026-11-20): migration `follow_up_replies`; any number of replies with threading headers and the customer's latest message quoted; composer always present; chat-bubble thread with collapse; Last activity column, activity sorts and message count | Follow-up checklist items pass |
 | 11 | **Customer replies** (agreed 2026-11-20): migrations `customer_replied_event` and `inbound_replies`; reply address as Reply-To; webhook route and import pipeline; reopen, unread, auto-restore; "New" marker; customer-replied and misdirected-reply notifications; Email tab Notifications section without the Reply-to field; dashboard and list on `last_customer_message_at`; insert-only demo conversations; one real end-to-end test through a tunnel | Customer-reply checklist items pass |
-| 12 | **AI replies and follow-ups** (agreed 2026-11-20, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; Settings → AI replies with Try it; the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
+| 12 | **AI replies and follow-ups** (agreed 2026-11-20, built 2026-11-21 in dev; the production cron job is still to do, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; Settings → AI replies with Try it; the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
 
 ---
 
@@ -1022,6 +1022,8 @@ stateDiagram-v2
     running --> cancelled: pre-check fails
     running --> sending: point of no return
     sending --> sent: email accepted (trigger)
+    sending --> sending: lease expired, reclaimed: resend the stored message
+    sending --> running: reclaimed, nothing in flight (no message yet)
     sending --> scheduled: send failed, attempts left
     running --> scheduled: AI call failed, attempts left
     running --> failed: 4th attempt failed
@@ -1051,12 +1053,15 @@ stateDiagram-v2
 All of it lives in the database (DB.md §7.1–§7.4), so every code path (`sendReply`, `retryMessage`, the inbound pipeline, the status RPCs, the runner) keeps it consistent without extra code.
 - Only inquiries with `ai_auto_reply = true` ever get jobs (PRD AI-8).
 - `unique (inquiry_id, kind)` makes scheduling idempotent: each kind exists at most once per inquiry.
-- **Point of no return:** cancellation only touches `scheduled` and `running` jobs. Once the runner has moved a job to `sending`, the email goes out. An owner reply in that ~1-second window cannot stop it (accepted).
+- **Point of no return:** cancellation only touches `scheduled` and `running` jobs. Once the runner has moved a job to `sending`, the email goes out. An owner reply in that ~1-second window cannot stop it (accepted). A `sending` job whose lease expired (the runner stopped mid-send) is reclaimed but stays `sending`, so it can't be cancelled either (DB.md §7.2, migration 13b). If a race still leaves a delivered AI email's job cancelled, the database records the email as sent and schedules no follow-up (DB.md §7.4).
 
 ### 18.4 The runner
 **Route** `app/api/cron/ai-jobs/route.ts`: POST only, Node.js runtime. It checks the bearer secret (§14), answers `202` at once, and does the work in `after(() => runDueAiJobs())`. Set the route's maximum duration high enough for a batch (check the Next 16 route segment config docs when building).
 
-**`runDueAiJobs()`** (`lib/ai/runner.ts`, server-only, admin client) calls `claim_ai_jobs(10)` in a loop until it returns nothing or about 4 minutes have passed. `claim_ai_jobs` also reclaims a job whose lease expired while `running` or `sending` (DB.md §7.2). For each claimed job:
+**`runDueAiJobs()`** (`lib/ai/runner.ts`, server-only, admin client) calls `claim_ai_jobs(10)` in a loop until it returns nothing or about 4 minutes have passed. `claim_ai_jobs` also reclaims a job whose lease expired while `running` or `sending` (DB.md §7.2); a reclaimed `sending` job stays `sending`. For each claimed job, the runner first decides from the job's status and its saved message, if any (`planClaimedJob()` in `lib/ai/schedule.ts`):
+- **The message is stuck in `sending`** (a run stopped mid-send): resend it with the same idempotency key, skipping the pre-checks and the text (steps 2–4). It is past the point of no return, so it is resent even if its job was cancelled in the moment after the claim. After the 4th attempt, give up instead: the message and the job become `failed` with "Flowdesk couldn't confirm this message was sent. It may have reached the customer." (no Retry, as for every AI message). If the earlier send is confirmed later, it is recorded as sent after all (DB.md §7.4).
+- **A reclaimed `sending` job with nothing in flight** (no message yet, or one that failed): nothing went out, so set it back to `running` and take the normal path below.
+- **Otherwise** the normal path:
 1. **Load** the job, its inquiry (customer, subject, message, `archived_at`, `reply_token`, `ai_auto_reply`), the business (status, name, sender settings, signature, BCC, timezone), its `business_ai_settings`, and the inquiry's messages.
 2. **Pre-checks**, in order:
    - business not `active` → cancel `business_suspended` (PRD SUS-5)
@@ -1064,7 +1069,7 @@ All of it lives in the database (DB.md §7.1–§7.4), so every code path (`send
    - inquiry archived → cancel `archived`
    - a follow-up whose number is above `follow_up_count` → cancel `follow_ups_reduced` (PRD AI-13)
    - AI messages of the business in the last 24 hours (`messages` with `ai_job_id`, `created_at > now() - 24h`) ≥ `AI_DAILY_LIMIT` → skip `daily_limit` (PRD AI-25)
-3. **A job that already has a message** (an earlier attempt failed at sending, or a stuck `sending`): resend that stored message (step 6) without writing new text.
+3. **A job that already has a message** (an earlier attempt failed at sending): resend that stored message (step 6) without writing new text. A stuck `sending` message is handled before this list (above).
 4. **Write the text** with `generateAiMessage()` (§18.5). `decision: "skip"` → `skipped` / `ai_decision` with the reason (PRD AI-19). A refusal → `skipped` / `ai_refused`.
 5. **Point of no return:** `update ai_jobs set status = 'sending', locked_until = now() + 5 min where id = … and status = 'running'`. No row means the job was cancelled meanwhile: stop, nothing is sent.
 6. **Send** exactly like a manual reply, with the email-building code **factored out of `sendReply`** in `lib/actions/replies.ts` into a shared server module (recipient, subject, `resolveSender` with the reply address, the quote of the customer's latest message, `threadHeaders`, `buildReplyText` / `renderReplyEmail` with `aiNote`). Insert the `messages` row with the admin client (`ai_job_id`, `sent_by = null`, `status 'sending'`), then `sendEmail(payload, { idempotencyKey })`, then set `sent` or `failed`. The trigger marks the job `sent` and schedules the next follow-up (DB.md §7.4). A resend after a crash in `sending` uses the **same** idempotency key as the interrupted attempt, so Resend never sends it twice.

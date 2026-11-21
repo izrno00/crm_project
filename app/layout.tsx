@@ -1,18 +1,13 @@
 import type { Metadata } from "next";
-import { Geist_Mono, Noto_Sans, EB_Garamond } from "next/font/google";
+import { Noto_Sans } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { Toaster } from "@/components/ui/sonner";
 
-const ebGaramondHeading = EB_Garamond({subsets:['latin'],variable:'--font-heading'});
-
+// Noto Sans is the only typeface: body, headings (`font-heading`) and numbers (`font-mono`)
+// all resolve to it in globals.css.
 const notoSans = Noto_Sans({subsets:['latin'],variable:'--font-sans'});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: {
@@ -27,7 +22,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn("h-full", "antialiased", geistMono.variable, "font-sans", notoSans.variable, ebGaramondHeading.variable)}
+      className={cn("h-full", "antialiased", "font-sans", notoSans.variable)}
     >
       {/* Browser extensions often add attributes to <body> before React loads
           (e.g. location="localhost"), which triggers a harmless hydration warning. */}

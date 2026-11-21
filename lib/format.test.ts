@@ -9,6 +9,7 @@ import {
   formatDay,
   formatWeekday,
   formatReceived,
+  formatScheduledAt,
   initialsOf,
 } from "@/lib/format";
 
@@ -141,5 +142,25 @@ describe("formatDayLabel", () => {
   it("handles Yesterday across a month boundary", () => {
     const first = Date.parse("2026-12-01T10:00:00Z");
     expect(formatDayLabel("2026-11-30T10:00:00Z", tz, first)).toBe("Yesterday");
+  });
+});
+
+describe("formatScheduledAt", () => {
+  const tz = "Europe/Zagreb";
+  // Saturday 21 Nov 2026, 12:00 in Zagreb (UTC+1).
+  const now = Date.parse("2026-11-21T11:00:00Z");
+
+  it("shows only the time when it is today in the business timezone", () => {
+    expect(formatScheduledAt("2026-11-21T13:30:00Z", tz, now)).toBe("14:30");
+  });
+
+  it("shows the weekday and time for tomorrow and later", () => {
+    expect(formatScheduledAt("2026-11-22T13:30:00Z", tz, now)).toBe("Sun 14:30");
+    expect(formatScheduledAt("2026-11-23T08:05:00Z", tz, now)).toBe("Mon 09:05");
+  });
+
+  it("uses the business timezone's day, not UTC's", () => {
+    // 23:30 UTC on the 21st is 00:30 on Sunday the 22nd in Zagreb.
+    expect(formatScheduledAt("2026-11-21T23:30:00Z", tz, now)).toBe("Sun 00:30");
   });
 });

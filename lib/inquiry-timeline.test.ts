@@ -206,6 +206,12 @@ describe("groupThread", () => {
     expect(layout.map((l) => l.groupEnd)).toEqual([true, true, true, false, true]);
   });
 
+  it("never groups an AI message with the owner's own messages (both on the owner's side)", () => {
+    const ai = (day = "2026-11-20") => ({ side: "owner" as const, day, ai: true });
+    const layout = groupThread([ai(), owner(), owner(), ai(), ai()]);
+    expect(layout.map((l) => l.groupEnd)).toEqual([true, false, true, false, true]);
+  });
+
   it("handles an empty or single-entry thread", () => {
     expect(groupThread([])).toEqual([]);
     expect(groupThread([customer()])).toEqual([{ dayStart: true, groupEnd: true }]);
