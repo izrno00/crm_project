@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 20 20">
+  <!-- The Flowdesk mark (components/brand/logo.tsx): two offset rounded bars in the primary teal
+       (#007595 = oklch(0.52 0.105 223)). On dark browser chrome it switches to the brighter teal
+       (#00b8db = dark --sidebar-primary) so it stays visible. -->
+  <style>
+    rect { fill: #007595; }
+    @media (prefers-color-scheme: dark) { rect { fill: #00b8db; } }
+  </style>
+  <rect x="2" y="4.5" width="14" height="6" rx="3" />
+  <rect x="8" y="13.5" width="14" height="6" rx="3" opacity="0.55" />
+</svg>

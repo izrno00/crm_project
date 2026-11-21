@@ -357,7 +357,7 @@ The public page at `/` introduces Flowdesk to business owners. It is a single ma
 | LAND-10 | **Footer** (dark): tagline and a "Get started" button; product links (same-page); a contact email (placeholder `hello@flowdesk.app` until the domain exists, §12); links to **Privacy** (`/privacy`) and **Terms** (`/terms`); "© 2026 Flowdesk". |
 | LAND-11 | **Legal pages:** `/privacy` and `/terms` are public placeholder pages with a title, a "Last updated" date, a note that the full text is coming, and the contact email. |
 | LAND-12 | **Theme:** the public pages (`/`, `/privacy`, `/terms`) are always **light**, whatever the visitor's system or app theme. The app keeps its own light/dark setting. |
-| LAND-13 | **Logo:** a small Flowdesk mark plus the "Flowdesk" wordmark. The same logo replaces the text-only wordmark in the app sidebar and on the sign-in pages. |
+| LAND-13 | **Logo:** a small Flowdesk mark plus the "Flowdesk" wordmark. The same logo replaces the text-only wordmark in the app sidebar and on the sign-in pages. The mark alone is the browser-tab icon (favicon) and the iOS home-screen icon across the whole site (added 2026-11-22). |
 | LAND-14 | **Motion:** hover transitions, a gentle fade-in of sections while scrolling, and a slow, staggered entrance of the hero on load (title, text and buttons blur into focus one after another, then the screenshot fades in). More landing motion is added section by section (user decision 2026-11-21). All of it is turned off when the visitor's device asks for reduced motion. |
 
 ---
