@@ -5,7 +5,7 @@
 | Product | Flowdesk, a multi-business inquiry CRM |
 | Document owner | Platform administrator (Ivan Zrno) |
 | Status | Agreed for MVP development |
-| Last updated | 2026-11-20 (ongoing conversations: follow-up replies and customer replies imported) |
+| Last updated | 2026-11-20 (ongoing conversations: follow-up replies and customer replies imported; messenger-style chat window; AI replies and follow-ups agreed, §5.13) |
 | Related documents | [Tech.md](Tech.md) (architecture and implementation), [DB.md](DB.md) (database schema) |
 
 This document describes **what** Flowdesk does and **why**. It does not cover how it is built; see Tech.md and DB.md for that.
@@ -39,12 +39,14 @@ Flowdesk is one central CRM application that many independent businesses use at 
 2. Owners can see at a glance what needs attention: new and overdue inquiries.
 3. Owners can hold the whole email conversation with a customer without leaving Flowdesk: they send replies and follow-ups from Flowdesk, and the customer's email answers appear in the same conversation.
 4. The platform administrator can onboard a new business in minutes, without technical work per client beyond connecting the website form.
+5. Owners who want it can let **AI answer new inquiries** and send follow-ups for them, based on their own business information, so no customer waits long for a first answer (§5.13).
 
 ### 2.2 Success criteria for the MVP
 - A website form submission appears in the correct business's dashboard within seconds.
 - An owner can find any inquiry by name, email or subject, and filter by status.
 - An owner can send a reply. The reply's result (sent or failed) is shown clearly, and a failed reply can be retried.
 - An owner can send follow-ups, and a customer's email answer appears in the inquiry's conversation within seconds, making the inquiry unanswered and unread again.
+- With AI replies on, a new inquiry gets an AI reply after the chosen delay, unless the owner replied, marked it answered or archived it first, and follow-ups stop as soon as the customer answers.
 - Two businesses on the platform cannot access each other's data under any circumstances.
 - The administrator can create a business, invite its owner and connect a website through the admin area alone.
 
@@ -53,6 +55,7 @@ Flowdesk is one central CRM application that many independent businesses use at 
 - Attachments and formatting in customer replies are not imported: Flowdesk keeps their plain text and lists attachment filenames.
 - No invoicing, payments, sales pipeline, marketing or analytics beyond the dashboard.
 - No public self-registration for businesses (planned; see §11).
+- AI does not hold conversations. It writes only the first reply to an inquiry and up to two follow-ups; once the customer answers, the owner takes over (§5.13).
 
 ---
 
@@ -61,7 +64,7 @@ Flowdesk is one central CRM application that many independent businesses use at 
 | Role | Who | Has a Flowdesk account? | Main capabilities |
 |---|---|---|---|
 | **Platform administrator** | The Flowdesk operator | Yes (admin access) | Create and configure businesses, invite owners, connect websites, configure sender identities, suspend or reactivate businesses |
-| **Business owner** | One person per business (MVP) | Yes | Use the dashboard, manage inquiries, reply to customers, manage business, email and account settings |
+| **Business owner** | One person per business (MVP) | Yes | Use the dashboard, manage inquiries, reply to customers, turn AI replies on or off and describe their business for the AI, manage business, email and account settings |
 | **Website visitor / customer** | Anyone submitting a business's contact form | No | Submit an inquiry; receive email replies and answer them by email |
 
 Notes:
@@ -86,6 +89,10 @@ Notes:
 | **Conversation (communication history, timeline)** | Everything that happened on an inquiry, oldest first: the original inquiry, the owner's replies, the customer's replies, failed sends, and status changes such as archiving. It is shown as a chat thread. |
 | **Reply address** | A private Flowdesk email address unique to each inquiry. It is the Reply-To of every reply, so when the customer answers, the email comes back into Flowdesk and lands on the right inquiry. |
 | **Sender identity** | The "From" name and address that customers see on replies. |
+| **AI replies** | An optional feature a business turns on in Settings. While it is on, Flowdesk's AI writes and sends the first reply to each new inquiry after a delay the owner chooses, and up to two follow-ups (§5.13). |
+| **AI reply / AI follow-up** | An outgoing message written by the AI instead of the owner. It is sent with the business's sender identity and signature, plus a short note that AI helped prepare it. |
+| **Business information (for AI)** | What the owner tells the AI about the business: about, services, estimated prices, working hours, and optional details. The AI answers only from this information. |
+| **Scheduled AI message** | An AI reply or follow-up that is waiting for its send time. Until then it can be cancelled by the owner or by events such as a manual reply (§5.13). |
 
 ---
 
@@ -159,12 +166,15 @@ The dashboard shows the owner, at a glance, what needs attention.
 | DET-1 | Shows **customer information**: name and email, plus a list of **other inquiries from the same customer** (linking to them). |
 | DET-2 | Shows the **original inquiry**: subject, message, submission date and time (in the business's timezone) and which website it came from. |
 | DET-3 | Shows the **current status** (New / Awaiting response / Answered) and whether it is archived. |
-| DET-4 | Shows the **conversation** as a chat thread, oldest first. The original inquiry and the customer's replies are on the **left** with the customer's name. The owner's replies are on the **right**, labelled **"You"**, with their status (Sent, Failed with the reason, or Unknown). Status changes (marked answered or unanswered, archived, restored) are thin centred rows between the messages. Each message has a "Show full email" toggle. |
-| DET-4a | **Long threads:** with more than 6 messages (the original inquiry counts as one), the thread shows the original inquiry, a "Show N earlier messages" button, then the last 4 messages. Status changes in the hidden part are hidden too, and N counts messages only. A new message is never hidden. |
+| DET-4 | Shows the **conversation** in a **chat window** styled like a web messenger (agreed 2026-11-20), oldest first. The original inquiry and the customer's replies are bubbles on the **left**; the owner's replies are bubbles on the **right**. Bubbles show **only the message text**, always in full: no avatars, no sender names, no To / From / Subject, and no "Show full email". The original inquiry is a plain bubble with its message only (its subject, website and received time are in the header and the Details card). Status changes (marked answered or unanswered, archived, restored) are small centred chips between the messages. |
+| DET-4a | **Dates and times:** messages are grouped by day under a centred day chip ("Today", "Yesterday", or the date). Under a bubble only the time is shown (for example "09:24"); the full date and time appear on hover. Times use the business's timezone. |
 | DET-4b | **"New" marker:** a divider labelled "New" appears before the customer replies that arrived since the owner last opened the inquiry. |
-| DET-4c | **Scrolling on open:** when there is a "New" marker, the page scrolls to it. Otherwise, when the thread is taller than the screen, it scrolls to the latest message. Otherwise it opens at the top. |
+| DET-4c | **Scrolling:** the chat window has a fixed height that fills the screen and scrolls inside itself. Every message is loaded (no "Show earlier messages" button). On open it scrolls to the "New" marker when there is one, otherwise to the latest message at the bottom. |
 | DET-4d | Single messages cannot be deleted. They are removed only with their inquiry or customer. |
-| DET-5 | Contains a **reply composer** below the thread (see §5.6). It is always there unless the inquiry is archived. |
+| DET-4e | **Owner's messages:** under each one a small line shows its status and time, "Sent · 09:24". A failed one shows "Failed", the plain-language reason and **Retry**; one stuck in sending shows "Unknown" and Retry (REP-8, REP-9). |
+| DET-4f | **Grouping:** consecutive messages from the same side sit close together, and the time / status line shows only under the last one of the group. A failed or unknown message always shows its own status line and Retry. Notes on a customer reply (IN-3, IN-7, IN-9) show in a small muted line under that reply. |
+| DET-4g | **AI in the conversation** (§5.13): AI replies and follow-ups are on the **right**, like the owner's, in a **soft violet** bubble. Their status line says "Sent by AI · 09:24" or "Follow-up 1 by AI · 09:24". A failed AI message shows "Failed" and the reason, **without** Retry. A **scheduled** AI message shows as a row at the end of the conversation, "AI reply scheduled for 14:30" (or "AI follow-up 1 scheduled for …"), with a **Cancel** button. An AI reply that was **skipped**, **cancelled** or could not be written shows as a small centred chip with the reason, for example "AI didn't reply: asks about a service not in your business info" or "AI reply cancelled: you replied". |
+| DET-5 | Contains a **reply composer** docked at the bottom of the chat window (see §5.6). It is always there unless the inquiry is archived; then that spot shows a muted note: "This inquiry is archived. Restore it to reply." |
 | DET-6 | Opening an inquiry marks it as **read**. The owner can **mark it as unread** again. A customer reply makes it unread again (IN-8). |
 | DET-7 | Actions: **Mark as answered** / **Mark as unanswered** (see STAT-3), **Archive** / **Restore**, **Delete inquiry**, **Delete customer**. |
 | DET-8 | **Delete inquiry** permanently removes the inquiry and its history, after a confirmation dialog. |
@@ -174,20 +184,21 @@ The dashboard shows the owner, at a glance, what needs attention.
 
 | ID | Requirement |
 |---|---|
-| REP-1 | The owner writes a reply in a **plain-text** composer on the inquiry detail page and sends it. |
+| REP-1 | The owner writes a reply in a **plain-text** composer on the inquiry detail page and sends it. The composer is a minimal messenger-style input bar: a text field that grows with the text and a send button. It does not show To, From, Subject, the signature or which message will be quoted. A character counter appears only when the reply is close to the length limit. Enter adds a new line; Ctrl+Enter (Cmd+Enter on Mac) or the send button sends. |
 | REP-2 | Every reply is emailed to the inquiry's **customer email address**, even when the customer answered from a different address. People the customer copied (Cc) are not included. |
 | REP-3 | **From:** the business's sender identity. By default this is the business's sender name with a Flowdesk-provided address (for example "Acme Plumbing" at an address on Flowdesk's mail domain). The administrator can switch a business to an address on **its own domain** once that domain is verified. |
 | REP-4 | **Reply-to:** the inquiry's **reply address** (§4). When the customer answers, the email comes back into Flowdesk (see Customer replies below), not to the business's inbox. This applies to every business; owners do not set a reply-to address. |
 | REP-5 | **Subject:** "Re: " followed by the original inquiry subject. |
-| REP-6 | **Body:** the owner's text, then the business's **signature**, then the customer's **latest message quoted** below: their latest reply, or the original inquiry when they have not replied yet. The composer says which one will be quoted. The email uses a simple, clean layout with the business name and logo. A plain-text version is included. |
+| REP-6 | **Body:** the owner's text, then the business's **signature**, then the customer's **latest message quoted** below: their latest reply, or the original inquiry when they have not replied yet. The signature and the quote are added to the email only; the conversation shows just the owner's text. The email uses a simple, clean layout with the business name and logo. A plain-text version is included. |
 | REP-6a | **Threading:** every follow-up refers to the earlier emails of the conversation, so it appears in the same thread in the customer's mail client. |
 | REP-7 | If the business has enabled **"BCC me on replies"**, a copy of every reply and follow-up is sent to the business email. The signature is added to every one. |
 | REP-8 | After sending, the reply appears in the communication history with a clear status. **Sent** means the email provider accepted the email. **Failed** means it was not accepted; a short, plain-language reason is shown (the provider's technical error is kept for support but not shown). "Sent" does not guarantee the email reached the inbox. Delivery tracking is out of scope for the MVP. |
 | REP-9 | A failed reply has a **Retry** button that resends the same text, subject and recipient, using the business's **current** sender name, sender address and BCC settings and the inquiry's current reply address (so fixing a sender setting lets Retry succeed). The retried email keeps its place in the conversation and its original quote. The history shows the latest result. Failed replies cannot be discarded. Retry is not available on archived inquiries. |
 | REP-10 | A successfully sent reply makes the inquiry **Answered** when it was written after the customer's latest message. A failed reply that was written earlier and is retried after the customer replied is still sent, but it does not answer the newer reply (§6). |
-| REP-11 | **Follow-up replies.** The owner can send any number of replies on an inquiry. The composer stays below the thread after each send. A failed reply keeps its Retry button and does not block new replies. |
+| REP-11 | **Follow-up replies.** The owner can send any number of replies on an inquiry. The composer stays at the bottom of the chat window after each send. A failed reply keeps its Retry button and does not block new replies. |
 | REP-12 | **Customer replies are imported.** When the customer answers any reply by email, their answer appears in the inquiry's conversation (see Customer replies below). |
 | REP-13 | The composer prevents sending an empty message and prevents double-sending from repeated clicks. |
+| REP-14 | **Manual replies and AI** (§5.13): a manual reply cancels a scheduled AI reply on that inquiry. The owner's first reply on an inquiry handled by AI starts the AI follow-ups (AI-9); any later manual message cancels the follow-ups that are still scheduled. |
 
 **Customer replies (incoming email)**
 
@@ -198,7 +209,7 @@ The dashboard shows the owner, at a glance, what needs attention.
 | IN-3 | **Different sender:** when the answer comes from an address other than the customer's email, it is still imported, and the message shows "Sent from {address}". |
 | IN-4 | **The business's own address:** when the email comes from the business email (for example the owner answered their BCC copy from their inbox), it is **not** imported, because it never reached the customer. The owner gets an email explaining that their email did not reach the customer and should be sent from Flowdesk (NOT-5). Exception: if that address is also the inquiry's customer email, the email is imported as a customer reply. |
 | IN-5 | **Automatic emails** such as out-of-office replies, bounces and mailing-list messages are recognised from the email's technical headers (not its subject). They are not imported and change nothing. |
-| IN-6 | **Plain text only:** formatted emails are converted to plain text. The customer's formatting is never displayed. The message shows only the customer's new text. The quoted earlier conversation is hidden and can be seen with "Show full email". When nothing is left after hiding the quote, the full text is shown. |
+| IN-6 | **Plain text only:** formatted emails are converted to plain text. The customer's formatting is never displayed. The message shows only the customer's new text, in full. The quoted earlier conversation is not shown (the full email is still stored). When nothing is left after removing the quote, the full text is shown. |
 | IN-7 | **Attachments** are not imported. The message lists their filenames ("2 attachments not imported: photo.jpg, plan.pdf"). A reply with only attachments shows "(No message text)". |
 | IN-8 | **Effects of a customer reply:** the inquiry becomes **unanswered** again (New, then Awaiting response 48 hours after this reply) and **unread**. If it was archived, it is **restored** automatically, and the conversation shows "Restored because the customer replied". The activity feed shows "Customer replied". A customer reply that is older than the inquiry's latest answer does not reopen it. |
 | IN-9 | **Very long replies** are shortened: the shown text after 20,000 characters, and the full email after 200,000. A shortened message says so. |
@@ -209,11 +220,11 @@ The dashboard shows the owner, at a glance, what needs attention.
 
 | ID | Requirement |
 |---|---|
-| STAT-1 | Status is **calculated automatically** from the time of the customer's latest message (the inquiry itself, or their latest reply) and whether that message has been answered. No scheduled background job is needed (see §6). |
+| STAT-1 | Status is **calculated automatically** from the time of the customer's latest message (the inquiry itself, or their latest reply) and whether that message has been answered. No scheduled background job is needed for status (see §6). (AI replies, §5.13, use one to send at the scheduled time; it does not affect how status is calculated.) |
 | STAT-2 | The 48-hour threshold is **fixed** for all businesses and counts calendar hours (weekends included). |
-| STAT-3 | **Mark as answered** sets an unanswered inquiry to Answered without sending an email, for example when it was handled by phone. It is also available after a customer reply. The timeline records "Marked as answered manually". **Mark as unanswered** undoes this, but is only available when the inquiry was answered manually and no sent reply answers the customer's latest message. |
+| STAT-3 | **Mark as answered** sets an unanswered inquiry to Answered without sending an email, for example when it was handled by phone. It is also available after a customer reply. The timeline records "Marked as answered manually". **Mark as unanswered** undoes this, but is only available when the inquiry was answered manually and no sent reply answers the customer's latest message. Marking as answered also **cancels any scheduled AI reply or follow-up** on the inquiry (AI-11). |
 | STAT-6 | A **customer reply reopens** an answered inquiry (IN-8). Sending a reply or marking it answered makes it Answered again. |
-| STAT-4 | **Archive** hides an inquiry from the default list and from all dashboard counts and charts, without deleting it. **Restore** brings it back. This is how spam and irrelevant inquiries are handled. |
+| STAT-4 | **Archive** hides an inquiry from the default list and from all dashboard counts and charts, without deleting it. **Restore** brings it back. This is how spam and irrelevant inquiries are handled. Archiving **cancels any scheduled AI reply or follow-up**; restoring does not schedule them again (AI-11). |
 | STAT-5 | **Read/unread** is tracked separately from status. Unread means the owner has not opened the inquiry yet, or not since the customer's latest reply. |
 
 ### 5.8 Notifications
@@ -225,6 +236,7 @@ The dashboard shows the owner, at a glance, what needs attention.
 | NOT-3 | A failed notification never causes the inquiry or the customer reply to be lost or rejected. |
 | NOT-4 | When a **customer replies**, Flowdesk emails the business email: the customer's name, the inquiry subject, a short preview of the reply, when it arrived, and an "Open in Flowdesk" button. The reply itself is not forwarded. It has its own toggle, "Email me when a customer replies", which is on by default. No email is sent while an earlier reply from the customer on that inquiry is still unopened, or when the business is suspended. |
 | NOT-5 | When an email from the **business's own address** reaches an inquiry's reply address (IN-4), Flowdesk emails the business that it did not reach the customer, with an "Open in Flowdesk" button. This email has no toggle. |
+| NOT-6 | **No extra emails for AI activity.** Flowdesk does not email the owner when AI sends, skips, fails or is cancelled. Everything is visible in the inquiry's conversation. The new-inquiry and customer-replied notifications work as before. |
 
 ### 5.9 Settings (business owner)
 
@@ -232,6 +244,7 @@ The dashboard shows the owner, at a glance, what needs attention.
 |---|---|
 | **Business** | Business name, business email, website, logo (optional image), timezone. |
 | **Email** | Sender name, sender address (**read-only**; managed by the administrator), signature (plain text; defaults to owner name and business name), "BCC me on replies" toggle (off by default). A note explains that customers' replies appear in Flowdesk; there is no reply-to field. A **Notifications** section has two toggles, both on by default and both sent to the business email: "Email me about new inquiries" (NOT-2) and "Email me when a customer replies" (NOT-4). |
+| **AI replies** | The AI replies switch, the reply delay, the number of follow-ups, the business information the AI uses, optional extra instructions, and a "Try it" preview. See §5.13. |
 | **Integration** | Read-only list of connected websites: name, allowed addresses, form key, active/inactive. Each has copy-paste HTML and JavaScript examples and setup instructions. |
 | **Account** | Owner name, login email (change with confirmation), password change. |
 
@@ -263,17 +276,69 @@ A minimal admin area, available only to platform administrators.
 | SUS-2 | Inquiries sent to a suspended business are **rejected**. |
 | SUS-3 | All data is **kept**. Reactivating restores full access immediately. |
 | SUS-4 | Permanently removing a business is done by the administrator outside the MVP admin area. |
+| SUS-5 | While a business is suspended, **no AI messages are sent**. Scheduled ones that come due during the suspension are cancelled ("AI reply cancelled: business suspended"). |
 
 ### 5.12 Privacy and data handling
 
 | ID | Requirement |
 |---|---|
 | PRIV-1 | Each business's data is fully isolated from other businesses. |
-| PRIV-2 | The provided form snippet includes a short privacy-notice line that the business can adapt and link to its own privacy policy. |
+| PRIV-2 | The provided form snippet includes a short privacy-notice line that the business can adapt and link to its own privacy policy. The line also says that replies may be prepared with the help of AI. |
 | PRIV-3 | Owners can permanently delete an inquiry, or a customer with all of their data (DET-8, DET-9). |
 | PRIV-4 | Visitor IP addresses are not stored in readable form. Only an anonymised value is kept, for spam and rate-limit protection. |
-| PRIV-5 | Visitor data is used only so the business can respond to the inquiry. Flowdesk does not share it between businesses or with third parties beyond the email provider needed to send replies and to receive customers' replies. |
+| PRIV-5 | Visitor data is used only so the business can respond to the inquiry. Flowdesk does not share it between businesses or with third parties beyond the email provider needed to send replies and to receive customers' replies, and, **only for businesses that turn AI replies on**, the AI provider (Anthropic) that writes the AI replies and follow-ups. The AI receives the inquiry, the conversation so far and the business information, and nothing from other businesses. |
 | PRIV-6 | Data retention is handled manually in the MVP: data is kept until deleted. One exception: received emails that matched no inquiry (IN-2) or were not imported (IN-4, IN-5) are deleted automatically after **30 days**. |
+
+### 5.13 AI replies and follow-ups (agreed 2026-11-20)
+
+The owner can let AI answer new inquiries for them. While AI replies are on, every new inquiry gets an AI-written reply after a delay the owner chooses, followed by up to two short follow-ups if the customer doesn't answer. The owner can always step in: a manual reply, marking the inquiry answered, or archiving it stops what the AI had scheduled.
+
+**Settings (Settings → AI replies)**
+
+| ID | Requirement |
+|---|---|
+| AI-1 | A new **AI replies** settings tab holds everything below. It is saved with one Save button and shows a confirmation (SET-3). |
+| AI-2 | **Business information** for the AI, as free-text fields of up to 2,000 characters each. **Required:** About, Services, Estimated prices, Working hours. **Optional:** Location / service area, Contact phone / booking link, FAQ, and **Extra instructions** (for example "write friendly and short replies"). |
+| AI-3 | **AI replies switch**, off by default. It can only be turned on when all four required fields are filled in; until then it is disabled with a hint saying which fields are missing. |
+| AI-4 | **Reply delay**: how long after an inquiry arrives the AI reply is sent: **5 min, 15 min, 30 min, 1 hour, 2 hours or 4 hours**. Default **30 min**. |
+| AI-5 | **Follow-ups**: **None, 1 or 2**. Default **1**. |
+| AI-6 | **"Try it" preview**: the owner types a sample inquiry (or uses a ready-made example) and sees the reply the AI would write with the settings currently in the form, saved or not. Nothing is sent or saved. The preview is rate-limited. |
+| AI-7 | **Turning AI replies off** cancels every AI reply and follow-up still scheduled for the business. Turning it on again does not bring them back. |
+
+**When the AI acts**
+
+| ID | Requirement |
+|---|---|
+| AI-8 | **Scope:** only inquiries that **arrive while AI replies are on** are handled by AI. Inquiries that arrived earlier stay with the owner, also after AI is turned on. |
+| AI-9 | **First reply:** when such an inquiry arrives, an AI reply is scheduled for **arrival time + the reply delay**. It is sent at any time of day; working hours are only information for the AI (AI-2). |
+| AI-10 | **Follow-ups** are scheduled after the **first reply** on an AI-handled inquiry, whether that first reply was the AI reply or a **manual** reply from the owner (which cancelled the AI reply). Follow-up 1 is sent **48 hours** after the first reply; follow-up 2 is sent **48 hours** after follow-up 1, if the owner chose 2 follow-ups. The 48 hours count calendar hours, weekends included. After that, follow-ups stop. They are only scheduled and sent while AI replies are still on. |
+| AI-11 | **What cancels scheduled AI messages** on an inquiry: a **manual reply** before the AI reply (cancels the AI reply; that manual reply then starts the follow-ups, AI-10); any **later manual message** from the owner (cancels the remaining follow-ups and starts nothing new); a **customer reply** (cancels all remaining follow-ups: a reply after the first message cancels both, a reply after follow-up 1 cancels follow-up 2); **Mark as answered**; **Archive**; the owner's **Cancel** button on the scheduled message (DET-4g); and **turning AI replies off** (AI-7). Deleting the inquiry or customer removes them too. Cancelled messages are never sent, and restoring an archived inquiry does not schedule them again. |
+| AI-12 | **After the customer answers, the AI stops.** It never replies to a customer's reply. The inquiry becomes New and unread and the owner is notified as usual (IN-8, NOT-4); the owner takes over from there. |
+| AI-13 | A follow-up whose number is higher than the business's current follow-up setting is not sent (for example when the owner changed 2 follow-ups to 1 after follow-up 1 was scheduled). |
+
+**What the AI writes**
+
+| ID | Requirement |
+|---|---|
+| AI-14 | The text is written **when the message is due**, using the business information and settings at that moment and the conversation so far. |
+| AI-15 | **Language:** the AI writes in the **language of the customer's inquiry**, whatever language the business information is in. |
+| AI-16 | **Facts:** the AI answers only from the business information. It never invents services, facts or policies. |
+| AI-17 | **Prices:** it may quote only the estimated prices from the business information, always says they are estimates, and never makes up a price for something that is not listed. |
+| AI-18 | **No commitments:** it never confirms a booking, an appointment, a date, a discount or any other promise. It may ask for the customer's preferred times or further details and say that the team will confirm. |
+| AI-19 | **Skipping:** for spam, complaints, sensitive matters, and requests the business information doesn't cover, the AI **does not reply**. The inquiry stays unanswered for the owner, and the conversation shows "AI didn't reply" with a short reason (DET-4g). A skipped AI reply schedules no follow-ups. A follow-up can also be skipped when sending it would not make sense; then no further follow-up is sent. |
+| AI-20 | **Follow-ups** are short, polite check-ins that refer to the earlier reply and the customer's request, without repeating it. Follow-up 2 is a gentle last check-in. |
+| AI-21 | **Sender and format:** AI messages are sent exactly like manual replies (REP-2 to REP-7): the business's sender identity, the reply address, the signature, the BCC setting, the customer's latest message quoted below and threading. Under the signature, every AI message carries one short line: **"This reply was prepared with the help of AI."** It cannot be turned off. |
+| AI-22 | The owner's **extra instructions** shape tone and style (for example "short and friendly"). They cannot override AI-16 to AI-19 or AI-21. |
+
+**Status, display and limits**
+
+| ID | Requirement |
+|---|---|
+| AI-23 | A sent AI reply or follow-up counts as a **sent reply**: the inquiry becomes **Answered** (§6), and a customer reply reopens it as usual. It does **not** change read/unread: the inquiry stays unread until the owner opens it. |
+| AI-24 | **Failures:** if the AI text cannot be written or the email cannot be sent, Flowdesk **retries automatically** a few times over about 15 minutes. If it still fails, the conversation shows it as failed with a plain-language reason, the inquiry stays unanswered, and no follow-ups are scheduled from it. There is **no Retry button** for AI messages; the owner replies manually instead. |
+| AI-25 | **Daily limit:** each business can send at most **100 AI messages (replies and follow-ups) in 24 hours**. Above the limit, the AI does not send; the conversation says so ("AI didn't reply: daily AI limit reached") and the inquiry waits for the owner. |
+| AI-26 | AI replies are controlled by the **owner only**. The platform administrator has no per-business AI control. |
+| AI-27 | The dashboard activity feed shows a sent AI message as "AI replied to {name}". |
 
 ---
 
@@ -294,7 +359,7 @@ Flags that combine with any status:
 | **Unread** | Not yet opened by the owner, or not since the customer's latest reply |
 | **Archived** | Hidden from the default list and from all dashboard numbers; visible under the Archived filter |
 
-A failed reply does **not** make an inquiry Answered.
+A failed reply does **not** make an inquiry Answered. A sent **AI** reply or follow-up counts like any sent reply (AI-23).
 
 ---
 
@@ -319,7 +384,7 @@ A failed reply does **not** make an inquiry Answered.
 1. The customer answers the owner's reply from their normal email client.
 2. Within seconds, the answer appears in the inquiry's conversation in Flowdesk. The inquiry becomes **New** and **Unread** again (and is restored if it was archived), and the owner receives a "customer replied" email (if enabled).
 3. The owner opens the inquiry. A "New" marker shows where the unread part starts, and the page scrolls to it.
-4. The owner writes a follow-up in the composer below the thread. It quotes the customer's latest reply and threads with the earlier emails in the customer's mail client.
+4. The owner writes a follow-up in the composer at the bottom of the chat window. It quotes the customer's latest reply and threads with the earlier emails in the customer's mail client.
 5. The follow-up appears as **Sent**; the inquiry becomes **Answered** again. This repeats for as long as the conversation goes on.
 
 ### 7.3 Failed send and retry (owner)
@@ -342,6 +407,15 @@ A failed reply does **not** make an inquiry Answered.
 2. The owner's next page load shows "Account suspended"; the website's form submissions are rejected.
 3. When the administrator reactivates the business, everything works again with all data intact.
 
+### 7.8 AI replies (owner and customer)
+1. The owner opens **Settings → AI replies**, fills in About, Services, Estimated prices and Working hours (and optionally the other fields and extra instructions), tries a sample inquiry with **Try it**, chooses the delay (e.g. 30 min) and the number of follow-ups (e.g. 1), turns **AI replies** on and saves.
+2. A visitor submits the contact form. The inquiry appears as **New** and **Unread**, the owner gets the new-inquiry email (if enabled), and the conversation shows "AI reply scheduled for 14:30" with a **Cancel** button.
+3. **If the owner does nothing,** at 14:30 the AI writes a reply in the customer's language and sends it. It appears in a violet bubble, "Sent by AI · 14:30", and the inquiry becomes **Answered** (still unread). Follow-up 1 is scheduled for 48 hours later.
+4. **If the owner replies first,** the AI reply is cancelled ("AI reply cancelled: you replied"), and follow-up 1 is scheduled 48 hours after the owner's reply.
+5. **If the customer answers** at any point, the remaining follow-ups are cancelled, the inquiry becomes New and unread, and the owner takes over (§7.7).
+6. **If the customer stays silent,** follow-up 1 (and follow-up 2, 48 hours later, if chosen) is sent, and then the AI stops.
+7. **If the AI decides not to reply** (spam, a complaint, a question the business information doesn't cover), the conversation shows "AI didn't reply" with the reason, and the inquiry waits for the owner.
+
 ---
 
 ## 8. Screens
@@ -357,7 +431,7 @@ A failed reply does **not** make an inquiry Answered.
 | Dashboard | Owner | Stats, chart, recent inquiries, needs attention, activity feed |
 | Inquiries | Owner | Table with filter, search, sort and pagination |
 | Inquiry detail | Owner | Customer info, status, the conversation as a chat thread (original inquiry, replies both ways), reply composer, actions |
-| Settings (Business, Email, Integration, Account tabs) | Owner | Manage business, email, integration info and account |
+| Settings (Business, Email, AI replies, Integration, Account tabs) | Owner | Manage business, email, AI replies, integration info and account |
 | Admin: businesses | Administrator | List of all businesses |
 | Admin: create business | Administrator | Onboard a new business and invite its owner |
 | Admin: business detail | Administrator | Edit configuration, connected websites, sender identity, status; resend invitation |
@@ -372,11 +446,12 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 |---|---|
 | **Data isolation** | Isolation between businesses is enforced by the database's access rules, so even a bug in the user interface cannot expose another business's data. |
 | **Security** | All traffic is encrypted (HTTPS). Secret keys never reach the browser. The public intake is protected by allowed-address checks, validation, size limits and rate limits. Every action re-checks that the user may perform it. |
-| **Reliability** | An accepted inquiry is always stored before any notification is attempted. A failure in email sending never loses an inquiry or a reply draft. Failed replies are kept and can be retried. |
+| **Reliability** | An accepted inquiry is always stored before any notification is attempted. A failure in email sending never loses an inquiry or a reply draft. Failed replies are kept and can be retried. A failure of the AI or of the scheduler never affects intake, manual replies or customer replies; AI messages that fail are retried automatically (AI-24). |
+| **AI timing** | Scheduled AI messages are sent within about **2 minutes** of their scheduled time. |
 | **Performance** | Pages feel instant to navigate. The inquiry list loads one page at a time and stays fast with thousands of inquiries per business. |
 | **Responsive design** | Every screen works on mobile phones, tablets and desktops. |
 | **Accessibility** | Keyboard navigation, visible focus, labelled form fields, error messages tied to fields, and sufficient colour contrast (target: WCAG 2.1 AA). |
-| **Language** | The interface and all emails are in **English**. All interface text is kept in one place so translations can be added later. |
+| **Language** | The interface and all emails are in **English**. All interface text is kept in one place so translations can be added later. Exception: the text of AI replies and follow-ups is written in the customer's language (AI-15); the fixed parts Flowdesk adds (the AI note, the quote header) stay in English. |
 | **Theme** | Light and dark mode, with a switch. |
 | **Time** | All dates and times follow the business's timezone. |
 | **Branding** | The product is called **Flowdesk**. Emails to customers carry the business's identity (name, logo, signature); account emails carry Flowdesk's identity. |
@@ -397,7 +472,8 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 - Customer replies imported into the conversation (plain text, attachment filenames only), reopening the inquiry as unanswered and unread
 - Manual "mark as answered", archive/restore, delete inquiry, delete customer
 - New-inquiry and customer-replied notification emails (toggles)
-- Business, email, integration and account settings
+- AI replies and follow-ups (§5.13): business information for the AI, reply delay, 0–2 follow-ups, "Try it" preview, scheduled / skipped / cancelled AI messages in the conversation, automatic retries of AI messages, a daily limit
+- Business, email, AI replies, integration and account settings
 - Minimal admin area: businesses, onboarding, connected websites, sender identity, suspension
 - Responsive layout, light/dark mode, English UI
 
@@ -407,7 +483,9 @@ Navigation for owners is a sidebar with Dashboard, Inquiries (with unread count)
 - Live updates of an open page when a customer replies (consistent with DASH-8)
 - Automatic confirmation email to visitors
 - Email delivery, bounce and open tracking
-- Automatic retries of failed emails
+- Automatic retries of failed **manual** replies (only AI messages are retried automatically, AI-24)
+- AI replying to customers' replies, AI drafts for the owner to edit, and AI on inquiries that arrived before AI replies were turned on
+- Sending AI messages only within working hours, and per-business AI controls for the administrator
 - Rich-text replies, attachments, saved reply templates
 - Customers page (customer directory)
 - CSV export
@@ -441,12 +519,15 @@ Customer replies sent from their normal email client appear in the inquiry's con
 ### 11.3 In scope since 2026-11-20: Follow-up replies
 The owner can send any number of replies on the same inquiry, and each follow-up threads with the earlier emails in the customer's mail client. See REP-6, REP-6a, REP-10 and REP-11.
 
-### 11.4 Planned: Self-registration
+### 11.4 In scope since 2026-11-20: AI replies and follow-ups
+Owners can turn on AI-written first replies and up to two follow-ups, based on their own business information. See §5.13 (AI-1 to AI-27), DET-4g, REP-14, NOT-6 and PRIV-5.
+
+### 11.5 Planned: Self-registration
 Businesses sign up themselves and start in a "pending" state until approved or onboarded.
 
 *Designed for now:* account creation and business creation are already separate steps that registration can reuse.
 
-### 11.5 Potential
+### 11.6 Potential
 - **Multiple team members per business.** Already prepared: a person's access to a business is stored with a role, so employees can be added without restructuring.
 - Internal notes on inquiries
 - Inquiry priority levels
@@ -473,3 +554,6 @@ Businesses sign up themselves and start in a "pending" state until approved or o
 | Receiving domain for reply addresses | Before launch | Development uses the email provider's own receiving domain. Before launch, reply addresses move to Flowdesk's own domain (e.g. `inbound.<domain>`). Replies to emails sent before the switch still arrive while the old receiving domain stays active |
 | Privacy-notice wording for the form snippet | Before launch | Short generic line; each business links its own privacy policy |
 | Support contact shown on the "Account suspended" page | Before launch | Email address of the administrator |
+| Anthropic account and production API key | Before AI replies go live | One Flowdesk key pays for all businesses' AI messages; the daily limit (AI-25) bounds the cost |
+| Legal check of the AI wording | Before AI replies go live | The AI note in emails (AI-21) and the AI line in the form's privacy notice (PRIV-2), against the EU AI Act transparency rules and GDPR |
+| Scheduler in production | Before AI replies go live | The Supabase cron job that triggers AI sending is set up per environment (Tech.md §18) |

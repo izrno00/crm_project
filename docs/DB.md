@@ -5,7 +5,7 @@
 | Database | Supabase Postgres (dev project `zbpimhaqjuabdzjruxjd`; prod project created before launch) |
 | Schemas used | `public` (exposed through the Supabase Data API), `private` (internal helpers, not exposed), `auth` and `storage` (managed by Supabase) |
 | Related | [PRD.md](PRD.md) (product requirements), [Tech.md](Tech.md) (architecture) |
-| Status | Migrated to the dev project on 2026-11-07 (9 migrations in `supabase/migrations/`). Migrations 10–12 (ongoing conversations, agreed 2026-11-20) were applied on 2026-11-20 in Phases 10 and 11 (§12). Prod not created yet |
+| Status | Migrated to the dev project on 2026-11-07 (9 migrations in `supabase/migrations/`). Migrations 10–12 (ongoing conversations, agreed 2026-11-20) were applied on 2026-11-20 in Phases 10 and 11 (§12). Migrations 13–14 (AI replies and follow-ups, agreed 2026-11-20, Phase 12) are **designed, not applied** (§12). Prod not created yet |
 
 This document is the source of truth for the schema. Migrations in `supabase/migrations/` implement it. If the two ever differ, update this document in the same change.
 
@@ -16,7 +16,7 @@ This document is the source of truth for the schema. Migrations in `supabase/mig
 1. **Tenant key on every tenant table.** Every table holding business data has a `business_id` column, even when it could be derived through a parent. This keeps access rules simple and fast.
 2. **Row Level Security (RLS) everywhere.** RLS is enabled on every table in `public`. Access is granted only by explicit policies. The `anon` role gets nothing; the website intake goes through the server.
 3. **Cross-tenant links are impossible.** Child rows reference parents with **composite foreign keys** `(id, business_id)`. For example, an inquiry cannot point at another business's customer.
-4. **Status is derived, not stored.** New, Awaiting and Answered are calculated from `last_customer_message_at` and `answered_at`. No scheduled job is needed.
+4. **Status is derived, not stored.** New, Awaiting and Answered are calculated from `last_customer_message_at` and `answered_at`. No scheduled job is needed for status. (AI replies, Phase 12, add one scheduled job: a `pg_cron` trigger that sends due AI messages, §7.5. It never changes status directly; sent AI messages go through the same message triggers as manual replies.)
 5. **Writes that must stay consistent go through SQL functions and triggers.** Intake, onboarding and status actions run inside one transaction, and their timeline events are written at the same time. Message triggers keep the inquiry's answered state, activity time, message count, read state and events in step with its messages.
 6. **Ready for later.**
    - Memberships have roles.
@@ -49,6 +49,9 @@ erDiagram
     MESSAGES |o--o{ INQUIRY_EVENTS : "referenced by"
     INQUIRIES |o--o{ INBOUND_EMAILS : "matched to"
     MESSAGES |o--o| INBOUND_EMAILS : "imported as"
+    BUSINESSES ||--|| BUSINESS_AI_SETTINGS : "configures AI with"
+    INQUIRIES ||--o{ AI_JOBS : "has scheduled"
+    AI_JOBS |o--o| MESSAGES : "sent as"
 
     BUSINESSES {
         uuid id PK
@@ -99,17 +102,33 @@ erDiagram
         uuid inquiry_id FK
         inquiry_event_type type
     }
+    BUSINESS_AI_SETTINGS {
+        uuid business_id PK
+        boolean enabled
+        integer reply_delay_minutes
+        smallint follow_up_count
+    }
+    AI_JOBS {
+        uuid id PK
+        uuid inquiry_id FK
+        ai_job_kind kind
+        ai_job_status status
+        timestamptz due_at
+    }
 ```
+
+`MESSAGES.ai_job_id` points at the `AI_JOBS` row that sent it (Phase 12).
 
 `rate_limits` stands alone and is not shown.
 
 ### Delete behaviour (cascades)
 | When this is deleted | These are deleted too | These are kept (link set to null) |
 |---|---|---|
-| business | memberships, inquiry_sources, customers, inquiries, messages, inquiry_events, inbound_emails | — |
+| business | memberships, inquiry_sources, customers, inquiries, messages, inquiry_events, inbound_emails, business_ai_settings, ai_jobs | — |
 | auth user | profile, platform_admins row, memberships | `messages.sent_by`, `inquiry_events.actor_id` |
-| customer | all their inquiries, messages (both directions), events and matched inbound_emails | — |
-| inquiry | its messages, events and matched inbound_emails | — |
+| customer | all their inquiries, messages (both directions), events, matched inbound_emails and ai_jobs | — |
+| inquiry | its messages, events, matched inbound_emails and ai_jobs | — |
+| ai_job | — | `messages.ai_job_id` (in practice both go together with their inquiry) |
 | inquiry source | — | `inquiries.source_id` |
 | message | events and the inbound_emails row referencing it | — |
 
@@ -126,6 +145,9 @@ Referential cascades are not subject to RLS. Deleting a customer as an owner rem
 | `citext` | `extensions` | Case-insensitive email columns |
 | `pg_trgm` | `extensions` | Fast `ILIKE '%term%'` search on inquiries |
 | `pgcrypto` | `extensions` | `gen_random_bytes()` for form keys and reply tokens (enabled by default on Supabase) |
+| `pg_cron` | `pg_catalog` | Phase 12: runs the AI-jobs trigger every minute (§7.5) |
+| `pg_net` | `extensions` | Phase 12: the cron job's HTTP POST to the Flowdesk route (§7.5) |
+| `supabase_vault` | `vault` | Phase 12: holds the cron job's target URL and secret per environment (enabled by default on Supabase) |
 
 ---
 
@@ -138,6 +160,8 @@ Referential cascades are not subject to RLS. Deleting a customer as an owner rem
 | `message_direction` | `outbound`, `inbound` | `outbound` = the owner's replies; `inbound` = imported customer replies (Phase 11) |
 | `message_status` | `sending`, `sent`, `failed`, `received` | `received` is used by every inbound message |
 | `inquiry_event_type` | `received`, `reply_sent`, `reply_failed`, `marked_answered`, `marked_unanswered`, `archived`, `restored`, `customer_replied` | Feeds the timeline and the dashboard activity feed. `customer_replied` is added by migration 11 on its own, because Postgres cannot use a new enum value in the transaction that adds it |
+| `ai_job_kind` | `reply`, `follow_up_1`, `follow_up_2` | Phase 12. Which AI message a job sends |
+| `ai_job_status` | `scheduled`, `running`, `sending`, `sent`, `skipped`, `failed`, `cancelled` | Phase 12. `scheduled` = waiting for `due_at`; `running` = claimed by the runner, writing the text; `sending` = past the point of no return, the email is being sent; the last four are final. Only `scheduled` and `running` jobs can be cancelled |
 
 The derived inquiry status (`new`, `awaiting`, `answered`) is **not** an enum column. It is computed in `inquiries_view` (§6).
 
@@ -256,6 +280,7 @@ One row per form submission.
 | `last_activity_at` | timestamptz | no | `now()` | The latest sent reply or customer reply, else `created_at`. Status changes do not move it. Sorts the list. Migration 10, backfilled with `greatest(created_at, max sent_at)` |
 | `message_count` | integer | no | `0` | Sent outbound replies + inbound customer replies. Failed, sending and unknown replies are not counted; a retried reply is counted once it is sent. The list shows `message_count + 1` (the original inquiry included). Migration 10, backfilled with the same rule |
 | `reply_token` | text | no | `encode(extensions.gen_random_bytes(16), 'hex')` | Unique, 32 hex chars. The inquiry's reply address is `reply+{reply_token}@{INBOUND_EMAIL_DOMAIN}`. Never sent to the browser |
+| `ai_auto_reply` | boolean | no | `false` | `true` when the inquiry arrived while the business's AI replies were on (PRD AI-8). Set once by `submit_inquiry`, never changed. Only such inquiries get AI replies and AI follow-ups. Migration 13 |
 | `ip_hash` | text | yes | | SHA-256 of salt + visitor IP. Never the raw IP |
 | `origin` | text | yes | | The `Origin` the request came from |
 | `user_agent` | text | yes | | Truncated to 500 chars |
@@ -268,10 +293,10 @@ Constraints:
 - length checks as above
 - `check (not answered_manually or answered_at is not null)`
 
-Owners can update only `read_at` (§8.3). `seen_until`, `last_customer_message_at`, `last_activity_at` and `message_count` are written by triggers only.
+Owners can update only `read_at` (§8.3). `seen_until`, `last_customer_message_at`, `last_activity_at` and `message_count` are written by triggers only, and `ai_auto_reply` by `submit_inquiry` only.
 
 ### 5.8 `messages`
-The conversation. Outbound rows are the owner's replies (written by the reply action). Inbound rows are imported customer replies (written by the inbound pipeline, Phase 11).
+The conversation. Outbound rows are the owner's replies (written by the reply action) and, from Phase 12, AI replies and follow-ups (written by the AI runner, with `ai_job_id` set). Inbound rows are imported customer replies (written by the inbound pipeline, Phase 11).
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -300,7 +325,8 @@ The conversation. Outbound rows are the owner's replies (written by the reply ac
 | `error_message` | text | yes | | The last provider error, for failed sends |
 | `attempt_count` | integer | no | `0` | Incremented on each send attempt |
 | `last_attempt_at` | timestamptz | yes | | |
-| `sent_by` | uuid | yes | | FK → `auth.users(id)` on delete set null |
+| `sent_by` | uuid | yes | | FK → `auth.users(id)` on delete set null. Null for AI messages |
+| `ai_job_id` | uuid | yes | | Unique. Composite FK `(ai_job_id, business_id)` → `ai_jobs(id, business_id)` on delete set null (`ai_job_id`). Set on AI replies and follow-ups (the job that sent it); null on the owner's replies and on inbound messages. Migration 13 |
 | `sent_at` | timestamptz | yes | | When the provider accepted it |
 | `received_at` | timestamptz | yes | | Inbound: when Resend received the email |
 | `created_at` | timestamptz | no | `now()` | Outbound: when the owner sent it from the composer. Decides whether a sent reply answers the customer's latest message (§7.4) |
@@ -312,6 +338,7 @@ Constraints:
 - `messages_content_by_direction`: `check ((direction = 'outbound' and char_length(content) between 1 and 10000) or (direction = 'inbound' and char_length(content) <= 20000))` (migration 12). It replaces `messages_content_length` (`between 1 and 10000` for all rows), which migration 12b drops
 - `check ((direction = 'outbound' and status in ('sending','sent','failed')) or (direction = 'inbound' and status = 'received'))`
 - `check (status <> 'sent' or sent_at is not null)`
+- `unique (ai_job_id)` and `messages_ai_outbound_only`: `check (ai_job_id is null or direction = 'outbound')` (migration 13)
 
 ### 5.9 `inquiry_events`
 An append-only log for the inquiry timeline and the dashboard activity feed.
@@ -322,7 +349,7 @@ An append-only log for the inquiry timeline and the dashboard activity feed.
 | `business_id` | uuid | no | | FK → `businesses(id)` on delete cascade |
 | `inquiry_id` | uuid | no | | Composite FK `(inquiry_id, business_id)` → `inquiries(id, business_id)` on delete cascade |
 | `type` | inquiry_event_type | no | | |
-| `actor_id` | uuid | yes | | FK → `auth.users(id)` on delete set null. `null` = system, visitor or customer. A `restored` event with a null actor is the automatic restore by a customer reply |
+| `actor_id` | uuid | yes | | FK → `auth.users(id)` on delete set null. `null` = system, visitor, customer or AI. A `restored` event with a null actor is the automatic restore by a customer reply. A `reply_sent` / `reply_failed` event whose message has `ai_job_id` is an AI message (the activity feed shows "AI replied to {name}", PRD AI-27) |
 | `message_id` | uuid | yes | | FK → `messages(id)` on delete cascade, for `reply_sent`, `reply_failed` and `customer_replied` |
 | `created_at` | timestamptz | no | `now()` | |
 
@@ -363,6 +390,62 @@ Constraints: `unique (provider_email_id)`, `check (outcome in ('pending','import
 
 Retention: rows that end `unmatched` or `ignored` are deleted after 30 days by the inbound pipeline (Tech.md §10.3). Other rows live as long as their inquiry (cascade).
 
+### 5.12 `business_ai_settings`
+One row per business: the AI replies settings and the business information the AI uses (PRD AI-1 to AI-5, migration 13). The row always exists: migration 13 inserts one for every existing business, and `create_business_with_owner` inserts one for each new business. Owners never insert or delete it; they update it from Settings → AI replies.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `business_id` | uuid | no | | PK. FK → `businesses(id)` on delete cascade |
+| `enabled` | boolean | no | `false` | The AI replies switch |
+| `reply_delay_minutes` | integer | no | `30` | `check (reply_delay_minutes in (5, 15, 30, 60, 120, 240))` |
+| `follow_up_count` | smallint | no | `1` | `check (follow_up_count between 0 and 2)` |
+| `about` | text | no | `''` | Required to enable |
+| `services` | text | no | `''` | Required to enable |
+| `prices` | text | no | `''` | Estimated prices. Required to enable |
+| `working_hours` | text | no | `''` | Free text, information for the AI only. Required to enable |
+| `location` | text | no | `''` | Optional: location / service area |
+| `contact` | text | no | `''` | Optional: contact phone / booking link |
+| `faq` | text | no | `''` | Optional |
+| `extra_instructions` | text | no | `''` | Optional: tone and style instructions |
+| `created_at` | timestamptz | no | `now()` | |
+| `updated_at` | timestamptz | no | `now()` | Trigger-maintained |
+
+Constraints:
+- `check (char_length(x) <= 2000)` for each of the eight text fields
+- `business_ai_settings_required_when_enabled`: `check (not enabled or (btrim(about) <> '' and btrim(services) <> '' and btrim(prices) <> '' and btrim(working_hours) <> ''))`. The database itself refuses to turn AI on without the required fields (PRD AI-3), and refuses to clear a required field while AI is on
+
+Turning `enabled` from `true` to `false` cancels every pending AI job of the business (trigger `on_ai_settings_disabled`, §7.4).
+
+### 5.13 `ai_jobs`
+One row per AI message that is scheduled, being written, or done: the AI reply and the follow-ups of an AI-handled inquiry (PRD AI-8 to AI-25, migration 13). Jobs are created by `submit_inquiry` (the reply) and by the message trigger (follow-ups, §7.4). The AI runner (Tech.md §18) claims due jobs, writes the text, and sends it as a `messages` row with `ai_job_id`.
+
+| Column | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | uuid | no | `gen_random_uuid()` | PK. Also the base of the Resend idempotency key while no message exists yet |
+| `business_id` | uuid | no | | FK → `businesses(id)` on delete cascade |
+| `inquiry_id` | uuid | no | | Composite FK `(inquiry_id, business_id)` → `inquiries(id, business_id)` on delete cascade |
+| `kind` | ai_job_kind | no | | `reply`, `follow_up_1` or `follow_up_2` |
+| `status` | ai_job_status | no | `'scheduled'` | §4 |
+| `due_at` | timestamptz | no | | When it should be sent: arrival + delay for the reply; the previous message's `sent_at` + 48 h for follow-ups. A retry moves it forward (Tech.md §18) |
+| `attempt_count` | integer | no | `0` | Incremented on each claim. At most 4 attempts (Tech.md §18) |
+| `last_attempt_at` | timestamptz | yes | | |
+| `locked_until` | timestamptz | yes | | Lease of a `running` or `sending` claim. A job whose lease has expired is claimed again (the runner died mid-job) |
+| `cancel_reason` | text | yes | | For `cancelled`: `manual_reply`, `manual_message`, `customer_reply`, `marked_answered`, `archived`, `owner_cancelled`, `ai_turned_off`, `business_suspended` or `follow_ups_reduced` |
+| `skip_code` | text | yes | | For `skipped`: `ai_decision` (the AI chose not to write, PRD AI-19), `daily_limit` (PRD AI-25) or `ai_refused` (the model refused) |
+| `skip_reason` | text | yes | | For `skip_code = 'ai_decision'`: the AI's short reason, shown to the owner as plain text. Max 300 chars |
+| `error_message` | text | yes | | For `failed`, and the last error of a retried job: the raw AI or provider error. Mapped to a plain-language sentence on the server, never shown raw (as for replies, Tech.md §9.1) |
+| `finished_at` | timestamptz | yes | | When a final status was set |
+| `created_at` | timestamptz | no | `now()` | |
+| `updated_at` | timestamptz | no | `now()` | Trigger-maintained |
+
+Constraints:
+- `unique (id, business_id)` (target of the `messages.ai_job_id` composite FK)
+- `unique (inquiry_id, kind)`: at most one AI reply and one of each follow-up per inquiry, ever. Scheduling uses `on conflict do nothing`
+- `check (cancel_reason is null or cancel_reason in (…the values above…))`, `check (skip_code is null or skip_code in ('ai_decision','daily_limit','ai_refused'))`, `check (char_length(skip_reason) <= 300)`
+- `check ((status = 'cancelled') = (cancel_reason is not null))` and `check ((status = 'skipped') = (skip_code is not null))`
+
+Owners can read their business's jobs (the conversation shows scheduled, skipped, cancelled and failed ones, PRD DET-4g) but never write them; cancelling goes through `cancel_ai_job` (§7.3).
+
 ---
 
 ## 6. View: `inquiries_view`
@@ -395,6 +478,8 @@ Before migration 12 the clock column is `created_at`. Until a customer replies, 
 **Changing the view.** Postgres expanded `i.*` into a fixed column list when the view was created, so new `inquiries` columns do not appear by themselves. Since migration 10 the view lists its columns explicitly, and new columns are **appended at the end** (after `is_archived`). That lets `create or replace view` change it in place: no `drop`, and the view keeps its grants (`anon`: nothing; `authenticated`: select only). Current column order: the 19 original `inquiries` columns, then `status`, `is_unread`, `is_archived`, then `last_activity_at`, `message_count` (migration 10). Migration 12 appends `last_customer_message_at` and `seen_until` the same way. (Dropping and recreating it would also work, but Supabase's default privileges would then grant everything on the new view, so the grants would have to be revoked again.)
 
 For list filters, query the view but **filter on the base columns** (`answered_at`, `last_customer_message_at`, `archived_at`) so indexes are used. The `status` column is for display.
+
+Migration 13 does **not** change the view: `inquiries.ai_auto_reply` is not needed by the list or the detail page (the conversation reads `ai_jobs` directly).
 
 ---
 
@@ -443,6 +528,45 @@ as $$ select 'pk_' || encode(extensions.gen_random_bytes(20), 'hex'); $$;
 
 Policies use the pattern `business_id in (select private.active_business_ids())`. Postgres evaluates the subquery once per statement, not once per row, which is the recommended RLS pattern for performance.
 
+**AI helpers (migration 13).** Both are `security definer`, `volatile`, `set search_path = ''`, and executable by no API role; only the triggers and functions below call them.
+
+```sql
+-- Cancels the inquiry's pending AI jobs (scheduled or running), optionally only some kinds.
+-- A job already 'sending' is past the point of no return and is left alone.
+create function private.cancel_ai_jobs(
+  p_inquiry_id uuid, p_reason text, p_kinds public.ai_job_kind[] default null
+) returns void
+language sql volatile security definer set search_path = ''
+as $$
+  update public.ai_jobs j
+     set status = 'cancelled', cancel_reason = p_reason, finished_at = now(), locked_until = null
+   where j.inquiry_id = p_inquiry_id
+     and j.status in ('scheduled', 'running')
+     and (p_kinds is null or j.kind = any (p_kinds));
+$$;
+
+-- Schedules an AI follow-up when the inquiry is AI-handled, not archived, AI is still on,
+-- and the business wants at least that many follow-ups (PRD AI-10, AI-13).
+create function private.schedule_ai_follow_up(
+  p_inquiry_id uuid, p_kind public.ai_job_kind, p_after timestamptz
+) returns void
+language plpgsql volatile security definer set search_path = ''
+as $$
+begin
+  insert into public.ai_jobs (business_id, inquiry_id, kind, due_at)
+  select i.business_id, i.id, p_kind, p_after + interval '48 hours'
+  from public.inquiries i
+  join public.business_ai_settings s on s.business_id = i.business_id
+  where i.id = p_inquiry_id
+    and i.ai_auto_reply
+    and i.archived_at is null
+    and s.enabled
+    and s.follow_up_count >= case p_kind when 'follow_up_1' then 1 when 'follow_up_2' then 2 end
+  on conflict (inquiry_id, kind) do nothing;
+end;
+$$;
+```
+
 ### 7.2 Service-role-only RPCs (schema `public`)
 These functions run with the secret key from server code. Execute is **revoked from `public`, `anon` and `authenticated`** and granted to `service_role`.
 
@@ -450,7 +574,12 @@ These functions run with the secret key from server code. Execute is **revoked f
 |---|---|---|
 | `create_business_with_owner(p_owner_id uuid, p_name text, p_slug text, p_email citext, p_website text, p_timezone text, p_sender_name text, p_sender_email citext, p_allowed_origins text[], p_status business_status default 'active')` | `uuid` (business id) | Admin onboarding (and future self-registration with `p_status => 'pending'`). In one transaction it inserts the business, the owner membership and, if `p_allowed_origins` is not empty, a first source named "Main website" |
 | `submit_inquiry(p_source_id uuid, p_name text, p_email citext, p_subject text, p_message text, p_ip_hash text, p_origin text, p_user_agent text)` | `uuid` (inquiry id) | Public intake. Checks that the source is active and its business is active. Upserts the customer (`on conflict (business_id, email) do update set name = excluded.name`), inserts the inquiry and inserts a `received` event. Raises an error if the source or business is not active |
-| `check_rate_limit(p_key text, p_max integer, p_window_seconds integer)` | `boolean` (`true` = allowed) | Upserts `(key, window_start)` and increments `hits`. Returns `hits <= p_max`. Deletes rows older than 1 day as it runs |
+| `check_rate_limit(p_key text, p_max integer, p_window_seconds integer)` | `boolean` (`true` = allowed) | Upserts `(key, window_start)` and increments `hits`. Returns `hits <= p_max`. Deletes rows older than 1 day as it runs. Phase 12 also uses it for the "Try it" preview limit |
+| `claim_ai_jobs(p_limit integer default 10)` | `setof ai_jobs` | Phase 12, the AI runner (Tech.md §18). Picks up to `p_limit` jobs that are `scheduled` with `due_at <= now()`, or `running` / `sending` with `locked_until < now()` (an abandoned claim; a reclaimed `sending` job is resent with the same idempotency key, so it is never sent twice, Tech.md §18.4), oldest `due_at` first, with `for update skip locked`, so two runner calls never take the same job. Sets `status = 'running'`, `attempt_count = attempt_count + 1`, `last_attempt_at = now()`, `locked_until = now() + interval '5 minutes'`, and returns the claimed rows |
+
+Migration 13 also changes two existing ones:
+- **`submit_inquiry`** reads the business's `business_ai_settings`. When `enabled`, it inserts the inquiry with `ai_auto_reply = true` and inserts an `ai_jobs` row (`kind 'reply'`, `due_at = now() + reply_delay_minutes * interval '1 minute'`) in the same transaction (PRD AI-8, AI-9).
+- **`create_business_with_owner`** also inserts the business's `business_ai_settings` row (all defaults: off, 30 minutes, 1 follow-up, empty fields).
 
 `submit_inquiry` sketch:
 ```sql
@@ -507,6 +636,11 @@ grant  execute on function public.submit_inquiry to service_role;
 | `mark_inquiry_answered(p_inquiry_id uuid)` | definer + membership check | If `answered_at is null`: sets `answered_at = now()` and `answered_manually = true`, then inserts a `marked_answered` event (actor = caller). Works after a customer reply too. Returns `boolean` (changed) |
 | `mark_inquiry_unanswered(p_inquiry_id uuid)` | definer + membership check | Only if `answered_manually` is true **and** no **answering reply** exists: no outbound message with `status = 'sent'` and `created_at >= last_customer_message_at` (migration 12; before it, no sent message at all). Clears `answered_at` and `answered_manually`, then inserts a `marked_unanswered` event. Returns `boolean` |
 | `set_inquiry_archived(p_inquiry_id uuid, p_archived boolean)` | definer + membership check | Sets or clears `archived_at` and inserts an `archived` or `restored` event. Returns `boolean` |
+| `cancel_ai_job(p_job_id uuid)` | definer + membership check | Phase 12, the Cancel button on a scheduled AI message (PRD DET-4g). Sets the job to `cancelled` with `cancel_reason = 'owner_cancelled'` only if it is still `scheduled` or `running`. Returns `boolean` (changed) |
+
+Migration 13 extends two of them, inside the same transaction as their own change:
+- **`mark_inquiry_answered`**, when it changed something, calls `private.cancel_ai_jobs(p_inquiry_id, 'marked_answered')` (PRD STAT-3, AI-11).
+- **`set_inquiry_archived`**, when it archives, calls `private.cancel_ai_jobs(p_inquiry_id, 'archived')`. Restoring schedules nothing (PRD STAT-4).
 
 The definer functions start with this guard, then use `v_business_id` in their update:
 ```sql
@@ -547,6 +681,8 @@ Read/unread is **not** an RPC. Owners update `inquiries.read_at` directly; a col
 | `on_message_status` | after insert or update of `status` on `messages` | `private.handle_message_status()` (definer) | Outbound replies. See below |
 | `on_inbound_message` | after insert on `messages`, `when (new.direction = 'inbound')` | `private.handle_inbound_message()` (definer) | Customer replies (migration 12). See below |
 | `set_seen_until` | before update of `read_at` on `inquiries` | `private.set_seen_until()` | Migration 12. See below |
+| `set_updated_at` | before update on `business_ai_settings`, `ai_jobs` | `private.set_updated_at()` | Migration 13 |
+| `on_ai_settings_disabled` | after update of `enabled` on `business_ai_settings`, `when (old.enabled and not new.enabled)` | `private.handle_ai_settings_disabled()` (definer) | Migration 13. Cancels every `scheduled` or `running` job of the business with `cancel_reason = 'ai_turned_off'` (PRD AI-7) |
 
 These keep the answered state, activity time, message count, read state and timeline correct no matter which code path writes a message.
 
@@ -582,8 +718,78 @@ if new.status = 'sent' then
 - `read_at = null` (PRD IN-8)
 - `archived_at = null`. When the inquiry was archived, it also inserts a `restored` event with `actor_id = null` (automatic restore)
 - then a `customer_replied` event (`actor_id = null`, `message_id = new.id`)
+- **Migration 13:** then `private.cancel_ai_jobs(new.inquiry_id, 'customer_reply')`: a customer reply cancels every remaining AI follow-up (and a still-pending AI reply), PRD AI-11, AI-12
+
+**AI additions to `handle_message_status` (migration 13).** In the **`sent`** branch, after the inquiry update and the `reply_sent` event:
+- **An AI message** (`new.ai_job_id is not null`): set its job to `sent` (`finished_at = now()`), then schedule the next follow-up from this message's `sent_at`: after the `reply`, `follow_up_1`; after `follow_up_1`, `follow_up_2`; after `follow_up_2`, nothing (`private.schedule_ai_follow_up`, which checks the inquiry and the settings).
+- **The owner's message** (`new.ai_job_id is null`):
+  - `private.cancel_ai_jobs(new.inquiry_id, 'manual_reply', '{reply}')`: a manual reply cancels a pending AI reply (PRD AI-11).
+  - If it is the inquiry's **first sent outbound message** (no other outbound message of the inquiry is `sent`), schedule `follow_up_1` from its `sent_at` (PRD AI-10).
+  - Otherwise it is a later manual message: `private.cancel_ai_jobs(new.inquiry_id, 'manual_message', '{follow_up_1,follow_up_2}')`.
+
+The `failed` branch is unchanged: whether a failed AI send is retried is decided by the runner (Tech.md §18). A retried manual reply that is sent later counts like any manual message at the moment it is sent.
+
+```sql
+-- migration 13, appended to the 'sent' branch of private.handle_message_status()
+if new.direction = 'outbound' then
+  if new.ai_job_id is not null then
+    update public.ai_jobs set status = 'sent', finished_at = now(), locked_until = null
+     where id = new.ai_job_id
+    returning kind into v_kind;
+    if v_kind = 'reply' then
+      perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_1', new.sent_at);
+    elsif v_kind = 'follow_up_1' then
+      perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_2', new.sent_at);
+    end if;
+  else
+    perform private.cancel_ai_jobs(new.inquiry_id, 'manual_reply', '{reply}');
+    if not exists (
+      select 1 from public.messages m
+      where m.inquiry_id = new.inquiry_id and m.direction = 'outbound'
+        and m.status = 'sent' and m.id <> new.id
+    ) then
+      perform private.schedule_ai_follow_up(new.inquiry_id, 'follow_up_1', new.sent_at);
+    else
+      perform private.cancel_ai_jobs(new.inquiry_id, 'manual_message', '{follow_up_1,follow_up_2}');
+    end if;
+  end if;
+end if;
+```
 
 **`set_seen_until`** keeps the "New" marker's reference point. When `old.read_at is not null and new.read_at is null`, it sets `new.seen_until := old.read_at`. That covers both a customer reply and a manual "Mark as unread". Column grants check only the `SET` list of the statement, so owners still update only `read_at` while the trigger writes `seen_until`.
+
+### 7.5 Scheduled job: AI runner trigger (`pg_cron`, Phase 12)
+The database does not write AI text or send email. Once a minute it only **pokes** the Flowdesk route that does (Tech.md §18). It is set up **per environment** (migration 14 plus two Vault secrets), because the URL differs:
+
+```sql
+-- once per environment, with the real values (never committed):
+select vault.create_secret('https://app.<domain>/api/cron/ai-jobs', 'ai_runner_url');
+select vault.create_secret('<the CRON_SECRET of that environment>', 'ai_runner_secret');
+
+select cron.schedule(
+  'flowdesk-ai-runner',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url     := (select decrypted_secret from vault.decrypted_secrets where name = 'ai_runner_url'),
+    headers := jsonb_build_object(
+                 'Content-Type', 'application/json',
+                 'Authorization', 'Bearer ' ||
+                   (select decrypted_secret from vault.decrypted_secrets where name = 'ai_runner_secret')),
+    body    := '{}'::jsonb,
+    timeout_milliseconds := 5000
+  );
+  $$
+);
+
+-- housekeeping: pg_cron keeps a row per run
+select cron.schedule('flowdesk-cron-history', '17 3 * * *',
+  $$ delete from cron.job_run_details where end_time < now() - interval '7 days' $$);
+```
+
+- **Development:** no cron job, because the database cannot reach `localhost`. A script runs the due jobs on demand instead (Tech.md §18.7). For an end-to-end test through a tunnel, the dev cron job may point at the tunnel URL temporarily, with the owner's OK.
+- The route answers `202` at once and does the work in `after()`, so `pg_net`'s 5-second timeout is never the limit. Overlapping runs are safe: `claim_ai_jobs` uses `skip locked`.
+- If the cron job or the route is down, jobs simply wait; the next run picks up everything that is due (they are sent late, never lost).
 
 ---
 
@@ -594,7 +800,7 @@ if new.status = 'sent' then
 |---|---|---|
 | `anon` | Not signed in | **None** on any table (all privileges revoked) |
 | `authenticated` | Signed-in owners (and admins) | Only through the policies below |
-| `service_role` | Server code using `SUPABASE_SECRET_KEY` | Bypasses RLS. Used only by the intake API, the admin area, message writes, notifications and the inbound pipeline (see Tech.md §5) |
+| `service_role` | Server code using `SUPABASE_SECRET_KEY` | Bypasses RLS. Used only by the intake API, the admin area, message writes, notifications, the inbound pipeline and the AI runner (see Tech.md §5) |
 
 Platform admins have **no** policies on inquiries, customers, messages or events (PRD ADM-7). The admin area uses the service role for configuration tables only.
 
@@ -614,6 +820,8 @@ Platform admins have **no** policies on inquiries, customers, messages or events
 | `inquiry_events` | Active | — (functions/triggers) | — | — (via cascade) |
 | `rate_limits` | — | — | — | — |
 | `inbound_emails` | — | — | — | — |
+| `business_ai_settings` | Active (`business_id in …`) | — (created by migration / onboarding) | Active, restricted columns (§8.3) | — |
+| `ai_jobs` | Active | — (functions/triggers/runner) | — (`cancel_ai_job` RPC) | — (via cascade) |
 
 `rate_limits` and `inbound_emails` have RLS enabled with **no policies**: only the service role uses them.
 
@@ -656,6 +864,13 @@ grant delete on public.inquiries, public.customers to authenticated;
 -- migration 12
 grant update (notify_customer_reply) on public.businesses to authenticated;
 revoke all on public.inbound_emails from anon, authenticated;
+
+-- migration 13 (new tables get Supabase's default privileges, so revoke first)
+revoke all on public.business_ai_settings, public.ai_jobs from anon, authenticated;
+grant select on public.business_ai_settings, public.ai_jobs to authenticated;
+grant update (enabled, reply_delay_minutes, follow_up_count, about, services, prices,
+              working_hours, location, contact, faq, extra_instructions)
+  on public.business_ai_settings to authenticated;
 ```
 
 The `reply_to_email` grant stays (harmless), but the app no longer writes it.
@@ -665,6 +880,7 @@ Owners therefore **cannot** change these through the API:
 - `inquiries`: any field except `read_at` (so not `seen_until`, `last_customer_message_at`, `last_activity_at` or `message_count`)
 - any row in `messages`, `inquiry_events`, `inquiry_sources`, `memberships` or `platform_admins`
 - `inbound_emails` at all (not even select)
+- `inquiries.ai_auto_reply`, `messages.ai_job_id`, and any `ai_jobs` row (they cancel through `cancel_ai_job` only); `business_ai_settings.business_id` and its timestamps
 
 ---
 
@@ -689,6 +905,11 @@ Owners therefore **cannot** change these through the API:
 | `inbound_emails` | `unique (provider_email_id)` | Idempotent webhook retries |
 | `inbound_emails` | `(inquiry_id)`, `(business_id)`, `(message_id)` | FKs, cascades |
 | `inbound_emails` | `(outcome, created_at)` | 30-day pruning of `unmatched` and `ignored` rows |
+| `ai_jobs` | `ai_jobs_due_idx`: `(due_at) where status = 'scheduled'` | `claim_ai_jobs` (migration 13) |
+| `ai_jobs` | `ai_jobs_running_idx`: `(locked_until) where status in ('running', 'sending')` | Reclaiming abandoned claims |
+| `ai_jobs` | `unique (inquiry_id, kind)`, `unique (id, business_id)`; `(business_id, status)` | One job per kind; composite FK target; cancelling all of a business's jobs when AI is turned off |
+| `messages` | `unique (ai_job_id)` | FK, the job → message lookup for retries |
+| `messages` | `messages_ai_daily_idx`: `(business_id, created_at) where ai_job_id is not null` | The 24-hour AI limit (PRD AI-25) |
 
 `messages_one_outbound_per_inquiry` (one reply per inquiry, migration 9) was dropped by migration 10 when follow-ups arrived.
 
@@ -724,6 +945,7 @@ and (storage.foldername(name))[1] in (select id::text from private.active_busine
 | Customers / inquiries | 12 customers and 30 inquiries per business, spread over ~42 days: 7 new (< 48 h; some unread; one with a failed reply), 8 awaiting (backdated > 48 h), 12 answered (9 by email, 3 marked answered manually), 3 archived (2 unanswered, 1 answered), 5 unread in total. One returning customer (Marko Kovač) has 3 inquiries. Demo customers use `@seed.example.com` addresses, so no real person is ever emailed |
 | Messages | Per business: 10 `sent` replies and 1 `failed` reply (to test Retry) |
 | Events | Matching `received` (30), `reply_sent` (10), `reply_failed` (1), `marked_answered` (3) and `archived` (3) events, backdated to when each happened |
+| AI settings (Phase 12) | No seed. Migration 13 gives both businesses a `business_ai_settings` row (off, empty). For testing, Test Business A's business information is filled in through Settings → AI replies. Demo inquiries are never AI-handled (`ai_auto_reply = false`); AI is tested with fresh intake inquiries |
 | Conversations (Phase 11) | `supabase/seed-conversations.sql`, Test Business A only, on demo inquiries whose customers have `@seed.example.com` addresses (nothing is emailed). **Insert-only**: inbound rows go through the real triggers. (1) A **reopened** conversation: an answered inquiry gets a customer reply and becomes unread and New. (2) A **long thread** of 8 messages, alternating, to test collapsing. (3) An **unusual reply** from a different address with two attachment names. (4) An **archived** inquiry that gets a customer reply and is restored automatically |
 
 Notes on the dev data:
@@ -770,13 +992,29 @@ Migration files are created with `supabase migration new <name>`; the CLI prefix
     - `inquiries_waiting_idx` on `last_customer_message_at`
 
     12b. `inbound_replies_drop_replaced` (file `20261120160100`): `drop constraint if exists messages_content_length` and `drop index if exists inquiries_unanswered_idx`, the two objects migration 12 replaced under new names (a check expression cannot be altered in place, and the MCP declines drops).
+13. `ai_replies` (Phase 12, agreed 2026-11-20, **not applied yet**):
+    - the enums `ai_job_kind` and `ai_job_status` (new types can be used in the same migration; only `add value` to an existing enum can't)
+    - `business_ai_settings` (§5.12) with its checks, `set_updated_at` trigger, RLS, revokes and grants, and an **insert** of one default row per existing business
+    - `ai_jobs` (§5.13) with its checks, indexes, `set_updated_at` trigger, RLS, revokes and grants
+    - `inquiries.ai_auto_reply`; `messages.ai_job_id` with its composite FK, unique index, `messages_ai_outbound_only` check and `messages_ai_daily_idx`
+    - `private.cancel_ai_jobs`, `private.schedule_ai_follow_up`, `private.handle_ai_settings_disabled` + `on_ai_settings_disabled`
+    - new versions of `submit_inquiry`, `create_business_with_owner`, `mark_inquiry_answered`, `set_inquiry_archived`, `handle_message_status` (the AI additions, §7.4) and `handle_inbound_message` (the cancel)
+    - `claim_ai_jobs` (service role only) and `cancel_ai_job` (owners), with their execute grants and revokes
+    It has no drop, delete or backfill `update`, but it does `revoke`, which the MCP declined in migration 12; if it is declined, the owner runs it in the SQL editor, as before.
+14. `ai_runner_cron` (Phase 12, **not applied yet**): `create extension if not exists pg_cron with schema pg_catalog` and `create extension if not exists pg_net with schema extensions`. The Vault secrets and the `cron.schedule` calls (§7.5) are **not** in the migration, because the URL and secret differ per environment. They are run once per environment (production before launch; never in dev, which has no reachable URL).
 
 Migrations 10–12 are applied with the Supabase MCP (`apply_migration`). Each file is saved in `supabase/migrations/` under the version `list_migrations` reports. The MCP declines destructive statements (`drop`, `delete`, `truncate`), so keep them in their own small migration and have the owner run that one in the SQL editor (as with 10b). For the same reason the full `supabase/tests/rls.sql` (which deletes its own rolled-back test rows) is run by the owner in the SQL editor; the agent runs the delete-free checks for each new migration through the MCP.
 
 After applying migrations:
 - run the Supabase **security and performance advisors** and fix every warning
 - regenerate TypeScript types into `lib/database.types.ts`
-- extend and run `supabase/tests/rls.sql`. Migration 10: owners cannot update `last_activity_at` or `message_count`. Migration 12: owner B cannot read A's inbound messages; `authenticated` cannot select or insert `inbound_emails`; owners can update their own `notify_customer_reply` but not `last_customer_message_at` or `seen_until`
+- extend and run `supabase/tests/rls.sql`. Migration 10: owners cannot update `last_activity_at` or `message_count`. Migration 12: owner B cannot read A's inbound messages; `authenticated` cannot select or insert `inbound_emails`; owners can update their own `notify_customer_reply` but not `last_customer_message_at` or `seen_until`. Migration 13:
+  - owner B cannot read or update A's `business_ai_settings` or read A's `ai_jobs`; owners cannot insert or delete settings rows, nor insert, update or delete `ai_jobs`; `cancel_ai_job` on B's job returns `false`
+  - turning `enabled` on with an empty required field fails (`business_ai_settings_required_when_enabled`)
+  - `submit_inquiry` with AI on sets `ai_auto_reply` and creates one `reply` job due after the delay; with AI off, neither
+  - a sent manual reply cancels the `reply` job and schedules `follow_up_1`; a second manual message cancels it; a sent AI reply marks its job `sent` and schedules `follow_up_1`; with `follow_up_count = 0` nothing is scheduled
+  - an inbound message, `mark_inquiry_answered`, archiving, and turning `enabled` off each cancel the pending jobs with the right `cancel_reason`
+  - `authenticated` cannot execute `claim_ai_jobs` or the `private` AI helpers
 
 ---
 
@@ -793,4 +1031,4 @@ All future tables follow the same rules: a `business_id` column, composite FKs a
 | **Priority** | `inquiries.priority` enum (`low/normal/high`) |
 | **Attachments** | `message_attachments` (business_id, message_id, storage_path, filename, mime_type, size_bytes), plus a private bucket. Inbound replies already record their attachment filenames in `messages.attachment_names` |
 | **Delivery tracking** | Add `delivered_at`, `bounced_at` and `complained_at` to `messages`, updated by a Resend webhook matched on `provider_message_id` |
-| **Data retention** | `businesses.retention_days`, plus a scheduled job (`pg_cron`) |
+| **Data retention** | `businesses.retention_days`, plus a scheduled job (`pg_cron`, already enabled for AI replies, §7.5) |

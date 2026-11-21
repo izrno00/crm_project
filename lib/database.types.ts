@@ -14,6 +14,144 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_jobs: {
+        Row: {
+          attempt_count: number
+          business_id: string
+          cancel_reason: string | null
+          created_at: string
+          due_at: string
+          error_message: string | null
+          finished_at: string | null
+          id: string
+          inquiry_id: string
+          kind: Database["public"]["Enums"]["ai_job_kind"]
+          last_attempt_at: string | null
+          locked_until: string | null
+          skip_code: string | null
+          skip_reason: string | null
+          status: Database["public"]["Enums"]["ai_job_status"]
+          updated_at: string
+        }
+        Insert: {
+          attempt_count?: number
+          business_id: string
+          cancel_reason?: string | null
+          created_at?: string
+          due_at: string
+          error_message?: string | null
+          finished_at?: string | null
+          id?: string
+          inquiry_id: string
+          kind: Database["public"]["Enums"]["ai_job_kind"]
+          last_attempt_at?: string | null
+          locked_until?: string | null
+          skip_code?: string | null
+          skip_reason?: string | null
+          status?: Database["public"]["Enums"]["ai_job_status"]
+          updated_at?: string
+        }
+        Update: {
+          attempt_count?: number
+          business_id?: string
+          cancel_reason?: string | null
+          created_at?: string
+          due_at?: string
+          error_message?: string | null
+          finished_at?: string | null
+          id?: string
+          inquiry_id?: string
+          kind?: Database["public"]["Enums"]["ai_job_kind"]
+          last_attempt_at?: string | null
+          locked_until?: string | null
+          skip_code?: string | null
+          skip_reason?: string | null
+          status?: Database["public"]["Enums"]["ai_job_status"]
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_jobs_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_jobs_inquiry_fk"
+            columns: ["inquiry_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "inquiries"
+            referencedColumns: ["id", "business_id"]
+          },
+          {
+            foreignKeyName: "ai_jobs_inquiry_fk"
+            columns: ["inquiry_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "inquiries_view"
+            referencedColumns: ["id", "business_id"]
+          },
+        ]
+      }
+      business_ai_settings: {
+        Row: {
+          about: string
+          business_id: string
+          contact: string
+          created_at: string
+          enabled: boolean
+          extra_instructions: string
+          faq: string
+          follow_up_count: number
+          location: string
+          prices: string
+          reply_delay_minutes: number
+          services: string
+          updated_at: string
+          working_hours: string
+        }
+        Insert: {
+          about?: string
+          business_id: string
+          contact?: string
+          created_at?: string
+          enabled?: boolean
+          extra_instructions?: string
+          faq?: string
+          follow_up_count?: number
+          location?: string
+          prices?: string
+          reply_delay_minutes?: number
+          services?: string
+          updated_at?: string
+          working_hours?: string
+        }
+        Update: {
+          about?: string
+          business_id?: string
+          contact?: string
+          created_at?: string
+          enabled?: boolean
+          extra_instructions?: string
+          faq?: string
+          follow_up_count?: number
+          location?: string
+          prices?: string
+          reply_delay_minutes?: number
+          services?: string
+          updated_at?: string
+          working_hours?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "business_ai_settings_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: true
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       businesses: {
         Row: {
           bcc_replies: boolean
@@ -200,6 +338,7 @@ export type Database = {
       }
       inquiries: {
         Row: {
+          ai_auto_reply: boolean
           answered_at: string | null
           answered_manually: boolean
           archived_at: string | null
@@ -225,6 +364,7 @@ export type Database = {
           user_agent: string | null
         }
         Insert: {
+          ai_auto_reply?: boolean
           answered_at?: string | null
           answered_manually?: boolean
           archived_at?: string | null
@@ -250,6 +390,7 @@ export type Database = {
           user_agent?: string | null
         }
         Update: {
+          ai_auto_reply?: boolean
           answered_at?: string | null
           answered_manually?: boolean
           archived_at?: string | null
@@ -432,6 +573,7 @@ export type Database = {
       }
       messages: {
         Row: {
+          ai_job_id: string | null
           attachment_names: string[]
           attempt_count: number
           bcc_email: string | null
@@ -464,6 +606,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          ai_job_id?: string | null
           attachment_names?: string[]
           attempt_count?: number
           bcc_email?: string | null
@@ -496,6 +639,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_job_id?: string | null
           attachment_names?: string[]
           attempt_count?: number
           bcc_email?: string | null
@@ -528,6 +672,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "messages_ai_job_fk"
+            columns: ["ai_job_id", "business_id"]
+            isOneToOne: false
+            referencedRelation: "ai_jobs"
+            referencedColumns: ["id", "business_id"]
+          },
           {
             foreignKeyName: "messages_business_id_fkey"
             columns: ["business_id"]
@@ -725,9 +876,37 @@ export type Database = {
       }
     }
     Functions: {
+      cancel_ai_job: { Args: { p_job_id: string }; Returns: boolean }
       check_rate_limit: {
         Args: { p_key: string; p_max: number; p_window_seconds: number }
         Returns: boolean
+      }
+      claim_ai_jobs: {
+        Args: { p_limit?: number }
+        Returns: {
+          attempt_count: number
+          business_id: string
+          cancel_reason: string | null
+          created_at: string
+          due_at: string
+          error_message: string | null
+          finished_at: string | null
+          id: string
+          inquiry_id: string
+          kind: Database["public"]["Enums"]["ai_job_kind"]
+          last_attempt_at: string | null
+          locked_until: string | null
+          skip_code: string | null
+          skip_reason: string | null
+          status: Database["public"]["Enums"]["ai_job_status"]
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "ai_jobs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       create_business_with_owner: {
         Args: {
@@ -788,6 +967,15 @@ export type Database = {
       }
     }
     Enums: {
+      ai_job_kind: "reply" | "follow_up_1" | "follow_up_2"
+      ai_job_status:
+        | "scheduled"
+        | "running"
+        | "sending"
+        | "sent"
+        | "skipped"
+        | "failed"
+        | "cancelled"
       business_status: "pending" | "active" | "suspended"
       inquiry_event_type:
         | "received"
@@ -928,6 +1116,16 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      ai_job_kind: ["reply", "follow_up_1", "follow_up_2"],
+      ai_job_status: [
+        "scheduled",
+        "running",
+        "sending",
+        "sent",
+        "skipped",
+        "failed",
+        "cancelled",
+      ],
       business_status: ["pending", "active", "suspended"],
       inquiry_event_type: [
         "received",

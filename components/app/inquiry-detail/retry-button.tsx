@@ -20,7 +20,6 @@ export function RetryButton({ messageId }: { messageId: string }) {
       type="button"
       variant="outline"
       size="sm"
-      className="self-start"
       disabled={pending}
       onClick={() =>
         startTransition(async () => {

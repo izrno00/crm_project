@@ -12,6 +12,7 @@ import { requireBusiness } from "@/lib/dal";
 import { inquiriesHref, type InquiryListParams } from "@/lib/inquiry-list";
 import { listQuery, parseBackParams } from "@/lib/inquiry-nav";
 import { getInquiryDetail } from "@/lib/queries/inquiry-detail";
+import { en } from "@/lib/strings/en";
 
 export const metadata: Metadata = { title: "Inquiry" };
 
@@ -44,7 +45,9 @@ async function InquiryDetailView({
   if (!inquiry) notFound();
 
   return (
-    <div className="flex flex-col gap-6">
+    // From lg up the page fills the screen below the app header (3.5rem) and the page padding (2 × 2rem),
+    // so the chat window takes the height left under the page header and scrolls inside itself.
+    <div className="flex flex-col gap-6 lg:h-[calc(100svh-7.5rem)] lg:min-h-[40rem]">
       <DetailHeader
         inquiry={inquiry}
         backHref={inquiriesHref(listView)}
@@ -53,23 +56,25 @@ async function InquiryDetailView({
 
       {inquiry.isArchived ? <ArchivedBanner id={inquiry.id} /> : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-        <div className="flex min-w-0 flex-col gap-4">
-          {/* Keyed by inquiry, so the thread's captured "New" marker never carries over to another one. */}
-          <InquiryThread key={`thread-${inquiry.id}`} inquiry={inquiry} timeZone={business.timezone} />
-          {/* Any number of replies (PRD REP-11): the composer is always below the thread, also after a
-              failed reply (which keeps its own Retry), but never on an archived inquiry, which is read-only. */}
-          {!inquiry.isArchived ? (
-            <ReplyComposer
-              key={inquiry.id}
-              inquiryId={inquiry.id}
-              customerName={inquiry.customerName}
-              context={inquiry.composer}
-            />
-          ) : null}
-        </div>
+      <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[minmax(0,1fr)]">
+        {/* Keyed by inquiry, so the thread's captured "New" marker never carries over to another one.
+            Any number of replies (PRD REP-11): the composer is docked at the bottom of the chat window,
+            also after a failed reply (which keeps its own Retry), but never on an archived inquiry,
+            which is read-only (PRD DET-5). */}
+        <InquiryThread
+          key={`thread-${inquiry.id}`}
+          inquiry={inquiry}
+          timeZone={business.timezone}
+          footer={
+            inquiry.isArchived ? (
+              <p className="px-5 py-4 text-sm text-muted-foreground">{en.inquiries.detail.composer.archived}</p>
+            ) : (
+              <ReplyComposer key={inquiry.id} inquiryId={inquiry.id} customerName={inquiry.customerName} />
+            )
+          }
+        />
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 lg:self-start">
           <CustomerCard inquiry={inquiry} />
           <DetailsCard inquiry={inquiry} timeZone={business.timezone} />
         </div>

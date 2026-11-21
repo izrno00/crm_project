@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  groupThread,
   buildTimeline,
-  collapseRange,
   firstNewMessageId,
   messageState,
   SENDING_STALE_MS,
@@ -186,37 +186,28 @@ describe("firstNewMessageId", () => {
   });
 });
 
-describe("collapseRange", () => {
-  // A thread of messages 0..n-1 (0 = the original inquiry), with no status events.
-  const thread = (n: number) => Array.from({ length: n }, (_, i) => i);
+describe("groupThread", () => {
+  const customer = (day = "2026-11-20") => ({ side: "customer" as const, day });
+  const owner = (day = "2026-11-20") => ({ side: "owner" as const, day });
+  const event = (day = "2026-11-20") => ({ side: null, day });
 
-  it("shows threads of up to 6 messages in full", () => {
-    expect(collapseRange(thread(1))).toBeNull();
-    expect(collapseRange(thread(6))).toBeNull();
+  it("starts a day chip at the first entry and at each new day", () => {
+    const layout = groupThread([customer("2026-11-19"), owner("2026-11-19"), customer(), event()]);
+    expect(layout.map((l) => l.dayStart)).toEqual([true, false, true, false]);
   });
 
-  it("keeps the original and the latest 4 messages of a longer thread", () => {
-    expect(collapseRange(thread(7))).toEqual({ from: 1, to: 3, hiddenMessages: 2 });
-    expect(collapseRange(thread(12))).toEqual({ from: 1, to: 8, hiddenMessages: 7 });
+  it("groups consecutive messages from the same side; only the last ends the group", () => {
+    const layout = groupThread([customer(), owner(), owner(), owner(), customer()]);
+    expect(layout.map((l) => l.groupEnd)).toEqual([true, false, false, true, true]);
   });
 
-  it("hides status events inside the collapsed part, but counts only messages", () => {
-    //            0  ev  1  2  ev  3  4  5  6  7
-    const entries = [0, null, 1, 2, null, 3, 4, 5, 6, 7];
-    // 8 messages: hide 1..3, show 4..7. The two events before message 4 are hidden too.
-    expect(collapseRange(entries)).toEqual({ from: 1, to: 6, hiddenMessages: 3 });
+  it("ends a group at a status event and at a new day", () => {
+    const layout = groupThread([owner(), event(), owner(), owner("2026-11-21"), owner("2026-11-21")]);
+    expect(layout.map((l) => l.groupEnd)).toEqual([true, true, true, false, true]);
   });
 
-  it("hides an event between the last hidden and the first visible message", () => {
-    const entries = [0, 1, 2, 3, null, 4, 5, 6, 7];
-    // Hide 1..3 and the event right before message 4: the thread shows again at message 4.
-    expect(collapseRange(entries)).toEqual({ from: 1, to: 5, hiddenMessages: 3 });
-  });
-
-  it("never hides the first new message or anything after it", () => {
-    expect(collapseRange(thread(10), 3)).toEqual({ from: 1, to: 3, hiddenMessages: 2 });
-    expect(collapseRange(thread(10), 1)).toBeNull();
-    // A new message that is already in the visible tail changes nothing.
-    expect(collapseRange(thread(10), 8)).toEqual({ from: 1, to: 6, hiddenMessages: 5 });
+  it("handles an empty or single-entry thread", () => {
+    expect(groupThread([])).toEqual([]);
+    expect(groupThread([customer()])).toEqual([{ dayStart: true, groupEnd: true }]);
   });
 });

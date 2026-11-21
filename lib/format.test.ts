@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  calendarDay,
+  formatDayLabel,
+  formatTime,
   formatAge,
   formatAgo,
   formatDateTime,
@@ -98,5 +101,45 @@ describe("formatAgo", () => {
   it('adds "ago" except for "just now"', () => {
     expect(formatAgo(ago(10_000), now)).toBe("just now");
     expect(formatAgo(ago(3 * HOUR), now)).toBe("3 hours ago");
+  });
+});
+
+describe("formatTime", () => {
+  it("formats a 24-hour time in the business timezone", () => {
+    expect(formatTime("2026-11-07T08:24:00Z", "Europe/Zagreb")).toBe("09:24");
+    expect(formatTime("2026-11-07T21:05:00Z", "UTC")).toBe("21:05");
+  });
+});
+
+describe("calendarDay", () => {
+  it("gives the day in the business timezone", () => {
+    expect(calendarDay("2026-11-07T23:30:00Z", "Europe/Zagreb")).toBe("2026-11-08");
+    expect(calendarDay("2026-11-07T23:30:00Z", "UTC")).toBe("2026-11-07");
+  });
+
+  it("falls back to UTC for an unknown timezone", () => {
+    expect(calendarDay("2026-11-07T23:30:00Z", "Not/AZone")).toBe("2026-11-07");
+  });
+});
+
+describe("formatDayLabel", () => {
+  const tz = "Europe/Zagreb";
+  // now = 2026-11-07 13:00 in Zagreb.
+
+  it("says Today and Yesterday in the business timezone", () => {
+    expect(formatDayLabel("2026-11-07T00:30:00Z", tz, now)).toBe("Today");
+    // 23:30 UTC on the 6th is already the 7th in Zagreb.
+    expect(formatDayLabel("2026-11-06T23:30:00Z", tz, now)).toBe("Today");
+    expect(formatDayLabel("2026-11-06T10:00:00Z", tz, now)).toBe("Yesterday");
+  });
+
+  it("shows the date, with the year only for another year", () => {
+    expect(formatDayLabel("2026-11-02T10:00:00Z", tz, now)).toBe("2 Nov");
+    expect(formatDayLabel("2025-12-31T10:00:00Z", tz, now)).toBe("31 Dec 2025");
+  });
+
+  it("handles Yesterday across a month boundary", () => {
+    const first = Date.parse("2026-12-01T10:00:00Z");
+    expect(formatDayLabel("2026-11-30T10:00:00Z", tz, first)).toBe("Yesterday");
   });
 });

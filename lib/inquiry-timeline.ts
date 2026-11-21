@@ -189,40 +189,34 @@ export function firstNewMessageId(
   return first?.id ?? null;
 }
 
-/** A thread starts collapsed once it has more than this many messages (the original included). */
-export const COLLAPSE_ABOVE = 6;
-/** How many of the latest messages a collapsed thread keeps visible. */
-export const VISIBLE_LATEST = 4;
+/** One entry of the conversation, in order: a message on one side, or a status event (`side: null`). */
+export type ThreadSlot = { side: "customer" | "owner" | null; day: string };
 
-export type CollapsedRange = {
-  /** The first hidden entry. */
-  from: number;
-  /** The entry where the thread shows again (exclusive end of the hidden part). */
-  to: number;
-  /** How many messages are hidden. Status events in the hidden part are not counted. */
-  hiddenMessages: number;
+export type ThreadSlotLayout = {
+  /** A day chip goes before this entry: the first entry, or the first of a new calendar day. */
+  dayStart: boolean;
+  /**
+   * The last message of its group (PRD DET-4f): the next entry is on the other side, is a status
+   * event, starts a new day, or there is none. Only the last message of a group shows its time /
+   * status line. Always true for status events.
+   */
+  groupEnd: boolean;
 };
 
 /**
- * Which part of a long thread starts collapsed (PRD DET-4a, Tech.md §11.4). `entries` is the thread
- * in order: each entry's message number (0 = the original inquiry, then 1, 2, …), or null for a
- * status event. With more than 6 messages, everything between the original and the latest 4
- * messages is hidden, status events included. The first new message (behind the "New" marker) and
- * everything after it are never hidden. Returns null when nothing needs hiding.
+ * Day chips and message groups for the chat window (PRD DET-4a, DET-4f; Tech.md §11.4). `slots` is
+ * the thread in order, each with its side and its calendar day in the business timezone
+ * (`calendarDay()` in lib/format.ts). A group is consecutive messages from the same side on the same
+ * day with nothing between them. The "New" marker is placed on the client and also ends a group;
+ * `ThreadView` handles that, because the marker is captured there once.
  */
-export function collapseRange(
-  entries: readonly (number | null)[],
-  firstNewMessage: number | null = null,
-): CollapsedRange | null {
-  const messages = entries.filter((entry) => entry !== null).length;
-  if (messages <= COLLAPSE_ABOVE) return null;
-
-  let lastHidden = messages - VISIBLE_LATEST - 1;
-  if (firstNewMessage !== null) lastHidden = Math.min(lastHidden, firstNewMessage - 1);
-  if (lastHidden < 1) return null;
-
-  const from = entries.indexOf(0) + 1;
-  const to = entries.indexOf(lastHidden + 1);
-  if (from < 1 || to <= from) return null;
-  return { from, to, hiddenMessages: lastHidden };
+export function groupThread(slots: readonly ThreadSlot[]): ThreadSlotLayout[] {
+  return slots.map((slot, i) => {
+    const previous = slots[i - 1];
+    const next = slots[i + 1];
+    return {
+      dayStart: !previous || previous.day !== slot.day,
+      groupEnd: slot.side === null || !next || next.side !== slot.side || next.day !== slot.day,
+    };
+  });
 }

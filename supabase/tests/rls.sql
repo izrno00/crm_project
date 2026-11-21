@@ -7,7 +7,8 @@
 -- WHAT HAPPENS
 --   Everything runs inside one DO block that ends with RAISE EXCEPTION, so the
 --   whole transaction is ROLLED BACK. Nothing is kept: not the two test users
---   in auth.users, not the businesses, inquiries or anything else.
+--   in auth.users, not the businesses, inquiries or anything else (nor the pg_temp helper
+--   functions the migration 13 section creates).
 --   The editor therefore shows an ERROR that starts with
 --   "SMOKE TEST (rolled back)". That is expected: the report is the error text.
 --
@@ -26,6 +27,17 @@
 --   A suspended: inquiries=0 sources=0 businesses(readable status)=1 mark_answered=false update_business=0 intake=rejected(source_inactive)
 --   anon select businesses=denied anon select view=denied anon rpc=denied anon select inbound_emails=denied
 --   key_rotated=true source_deleted_inquiries_kept=2 after_customer_delete: inquiries=0 messages=0 events=0
+--   m13 setup: settings_a=1 settings_b=1 defaults(enabled,delay,follow_ups)=false,30,1 intake_off(ai_auto_reply,jobs)=false,0
+--   m13 A: enable_empty=rejected(business_ai_settings_required_when_enabled) enable_blank_about=rejected enable_filled rows=1 clear_required_while_on=rejected insert_settings=denied delete_settings=denied update_settings_business_id=denied update_ai_auto_reply=denied insert_job=denied update_job=denied delete_job=denied call_claim_ai_jobs=denied call_cancel_ai_jobs=denied call_schedule_ai_follow_up=denied exec_settings_disabled_fn=false exec_cancel_ai_job=true
+--   m13 intake_on: ai_auto_reply=true jobs=1 reply=scheduled due_after_delay=true
+--   m13 manual: reply=cancelled(manual_reply) f1=scheduled f1_due_48h=true second_manual: f1=cancelled(manual_message) f2=none
+--   m13 ai: claim_future=0 claim_due=1 claimed(status,attempts,lease_5min)=running,1,true reply=sent finished=true lease_cleared=true answered=true event_actor_null=true f1=scheduled f1_due_48h=true | f1=sent f2=scheduled f2_due_48h=true | f2=sent jobs=3
+--   m13 follow_ups=1: f1=sent f2=none follow_ups=0: after_ai_reply(reply,f1)=sent,none after_manual_reply(reply,f1)=cancelled(manual_reply),none
+--   m13 B: read_A_settings=0 update_A_settings=0 read_A_jobs=0 cancel_A_job=false A_job_after=scheduled
+--   m13 cancel: customer_reply f1=cancelled(customer_reply) marked_answered reply=cancelled(marked_answered) archived reply=cancelled(archived) jobs_after_restore=1 owner_cancel=true again=false reply=cancelled(owner_cancelled) | sending: mark_answered=true cancel_ai_job=false job=sending
+--   m13 claim: reclaimed_expired=2 other_A_jobs_claimed=0 after(status,attempts)=running,2;running,2
+--   m13 off: scheduled=cancelled(ai_turned_off) running=cancelled(ai_turned_off) lease_cleared=true sending=sending pending_left=0 sent_after_off(reply,f1)=sent,none
+--   m13 anon: select ai_jobs=denied select ai_settings=denied cancel_ai_job=denied claim_ai_jobs=denied
 
 do $$
 declare
@@ -43,6 +55,16 @@ declare
   v_txt     text;
   r         record;
   rep       text := '';
+  -- migration 13
+  v_src_ai  uuid;
+  v_off     uuid;
+  v_ai1 uuid; v_ai2 uuid; v_ai3 uuid; v_ai4 uuid; v_ai5 uuid; v_ai6 uuid; v_ai7 uuid;
+  v_ai8 uuid; v_ai9 uuid; v_ai10 uuid; v_ai11 uuid; v_ai12 uuid; v_ai13 uuid;
+  v_job     uuid;
+  v_job2    uuid;
+  v_msg2    uuid;
+  v_cnt2    int;
+  v_txt2    text;
 begin
   -- Setup as postgres --------------------------------------------------
   -- Auth users -> on_auth_user_created creates the profiles
@@ -279,6 +301,231 @@ begin
   rep := rep || ' after_customer_delete: inquiries=' || (select count(*) from public.inquiries where business_id = v_biz_a)
              || ' messages=' || (select count(*) from public.messages where business_id = v_biz_a)
              || ' events=' || (select count(*) from public.inquiry_events where business_id = v_biz_a);
+
+  -- Migration 13: AI replies and follow-ups (DB.md §12) -----------------
+  -- Business A with a fresh source (the first one is gone). The AI runner's writes are simulated as
+  -- postgres, the way the service role makes them. The pg_temp helpers are called as postgres only.
+  create function pg_temp.m13_send(p_inquiry uuid, p_job uuid, p_by uuid) returns uuid
+  language sql as $f$
+    insert into public.messages (business_id, inquiry_id, customer_id, status, sent_at, from_email, to_email,
+                                 subject, content, body_text, rfc_message_id, sent_by, attempt_count, ai_job_id)
+    select i.business_id, i.id, i.customer_id, 'sent', now(), 'x@a.test', i.customer_email,
+           'Re: AI', 'Hi', 'Hi', '<' || gen_random_uuid() || '@a.test>', p_by, 1, p_job
+    from public.inquiries i where i.id = p_inquiry
+    returning id;
+  $f$;
+  create function pg_temp.m13_id(p_inquiry uuid, p_kind public.ai_job_kind) returns uuid
+  language sql as $f$ select j.id from public.ai_jobs j where j.inquiry_id = p_inquiry and j.kind = p_kind; $f$;
+  create function pg_temp.m13_due(p_inquiry uuid, p_kind public.ai_job_kind) returns timestamptz
+  language sql as $f$ select j.due_at from public.ai_jobs j where j.inquiry_id = p_inquiry and j.kind = p_kind; $f$;
+  -- 'none', 'scheduled', 'sent', 'cancelled(<cancel_reason>)', ...
+  create function pg_temp.m13_job(p_inquiry uuid, p_kind public.ai_job_kind) returns text
+  language sql as $f$
+    select coalesce((select j.status::text || coalesce('(' || coalesce(j.cancel_reason, j.skip_code) || ')', '')
+                     from public.ai_jobs j where j.inquiry_id = p_inquiry and j.kind = p_kind), 'none');
+  $f$;
+
+  -- Onboarding created one default settings row per business
+  select * into r from public.business_ai_settings where business_id = v_biz_a;
+  rep := rep || E'\nm13 setup: settings_a=' || (select count(*) from public.business_ai_settings where business_id = v_biz_a)
+             || ' settings_b=' || (select count(*) from public.business_ai_settings where business_id = v_biz_b)
+             || ' defaults(enabled,delay,follow_ups)=' || r.enabled || ',' || r.reply_delay_minutes || ',' || r.follow_up_count;
+  insert into public.inquiry_sources (business_id, name, allowed_origins)
+  values (v_biz_a, 'AI test', '{https://a.test}') returning id into v_src_ai;
+  -- AI off: no flag, no job, and a manual reply schedules no follow-up
+  v_off := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Off', 'm', null, null, null);
+  perform pg_temp.m13_send(v_off, null, v_owner_a);
+  rep := rep || ' intake_off(ai_auto_reply,jobs)=' || (select ai_auto_reply from public.inquiries where id = v_off)
+             || ',' || (select count(*) from public.ai_jobs where inquiry_id = v_off) || E'\n';
+
+  -- As owner A: the switch needs the four required fields (PRD AI-3); no writes outside the grants
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  begin update public.business_ai_settings set enabled = true where business_id = v_biz_a; rep := rep || 'm13 A: enable_empty=ACCEPTED(BAD)';
+  exception when check_violation then
+    get stacked diagnostics v_txt = constraint_name; rep := rep || 'm13 A: enable_empty=rejected(' || v_txt || ')'; end;
+  begin update public.business_ai_settings set enabled = true, about = '   ', services = 'S', prices = 'P', working_hours = 'H'
+         where business_id = v_biz_a; rep := rep || ' enable_blank_about=ACCEPTED(BAD)';
+  exception when check_violation then rep := rep || ' enable_blank_about=rejected'; end;
+  update public.business_ai_settings
+     set enabled = true, about = 'About us', services = 'Services', prices = 'Prices', working_hours = 'Mon-Fri',
+         reply_delay_minutes = 15, follow_up_count = 2
+   where business_id = v_biz_a;
+  get diagnostics v_cnt = row_count;                         rep := rep || ' enable_filled rows=' || v_cnt;
+  begin update public.business_ai_settings set prices = '' where business_id = v_biz_a; rep := rep || ' clear_required_while_on=ALLOWED(BAD)';
+  exception when check_violation then rep := rep || ' clear_required_while_on=rejected'; end;
+  begin insert into public.business_ai_settings (business_id) values (v_biz_a); rep := rep || ' insert_settings=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' insert_settings=denied'; end;
+  begin delete from public.business_ai_settings where business_id = v_biz_a; rep := rep || ' delete_settings=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' delete_settings=denied'; end;
+  begin update public.business_ai_settings set business_id = v_biz_b where business_id = v_biz_a; rep := rep || ' update_settings_business_id=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' update_settings_business_id=denied'; end;
+  begin update public.inquiries set ai_auto_reply = true where id = v_off; rep := rep || ' update_ai_auto_reply=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' update_ai_auto_reply=denied'; end;
+  begin insert into public.ai_jobs (business_id, inquiry_id, kind, due_at) values (v_biz_a, v_off, 'reply', now()); rep := rep || ' insert_job=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' insert_job=denied'; end;
+  begin update public.ai_jobs set status = 'sent' where business_id = v_biz_a; rep := rep || ' update_job=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' update_job=denied'; end;
+  begin delete from public.ai_jobs where business_id = v_biz_a; rep := rep || ' delete_job=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' delete_job=denied'; end;
+  begin perform public.claim_ai_jobs(1); rep := rep || ' call_claim_ai_jobs=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' call_claim_ai_jobs=denied'; end;
+  begin perform private.cancel_ai_jobs(v_off, 'archived'); rep := rep || ' call_cancel_ai_jobs=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' call_cancel_ai_jobs=denied'; end;
+  begin perform private.schedule_ai_follow_up(v_off, 'follow_up_1', now()); rep := rep || ' call_schedule_ai_follow_up=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' call_schedule_ai_follow_up=denied'; end;
+  rep := rep || ' exec_settings_disabled_fn=' || has_function_privilege('private.handle_ai_settings_disabled()', 'execute')
+             || ' exec_cancel_ai_job=' || has_function_privilege('public.cancel_ai_job(uuid)', 'execute') || E'\n';
+  execute 'reset role';
+
+  -- Intake with AI on: AI-handled, one reply job due after the delay (PRD AI-8, AI-9)
+  v_ai1 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q1', 'm', null, null, null);
+  rep := rep || 'm13 intake_on: ai_auto_reply=' || (select ai_auto_reply from public.inquiries where id = v_ai1)
+             || ' jobs=' || (select count(*) from public.ai_jobs where inquiry_id = v_ai1)
+             || ' reply=' || pg_temp.m13_job(v_ai1, 'reply')
+             || ' due_after_delay=' || (pg_temp.m13_due(v_ai1, 'reply') = now() + interval '15 minutes') || E'\n';
+
+  -- The owner replies first: the AI reply is cancelled and follow-up 1 starts from the manual reply
+  -- (PRD AI-10, AI-11); a second manual message hands the conversation to the owner
+  perform pg_temp.m13_send(v_ai1, null, v_owner_a);
+  rep := rep || 'm13 manual: reply=' || pg_temp.m13_job(v_ai1, 'reply')
+             || ' f1=' || pg_temp.m13_job(v_ai1, 'follow_up_1')
+             || ' f1_due_48h=' || (pg_temp.m13_due(v_ai1, 'follow_up_1') = now() + interval '48 hours');
+  perform pg_temp.m13_send(v_ai1, null, v_owner_a);
+  rep := rep || ' second_manual: f1=' || pg_temp.m13_job(v_ai1, 'follow_up_1')
+             || ' f2=' || pg_temp.m13_job(v_ai1, 'follow_up_2') || E'\n';
+
+  -- The AI path: claim, send the reply, then follow-up 1, follow-up 2, and nothing after it
+  v_ai2 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q2', 'm', null, null, null);
+  v_job := pg_temp.m13_id(v_ai2, 'reply');
+  select count(*) into v_cnt from public.claim_ai_jobs(1000) c where c.id = v_job;
+  rep := rep || 'm13 ai: claim_future=' || v_cnt;
+  update public.ai_jobs set due_at = now() - interval '1 minute' where id = v_job;
+  select count(*) into v_cnt from public.claim_ai_jobs(1000) c where c.id = v_job;
+  select * into r from public.ai_jobs where id = v_job;
+  rep := rep || ' claim_due=' || v_cnt || ' claimed(status,attempts,lease_5min)=' || r.status || ',' || r.attempt_count
+             || ',' || (r.locked_until = now() + interval '5 minutes' and r.last_attempt_at = now());
+  update public.ai_jobs set status = 'sending' where id = v_job and status = 'running';
+  v_msg2 := pg_temp.m13_send(v_ai2, v_job, null);
+  select * into r from public.ai_jobs where id = v_job;
+  rep := rep || ' reply=' || r.status || ' finished=' || (r.finished_at is not null) || ' lease_cleared=' || (r.locked_until is null)
+             || ' answered=' || (select answered_at is not null from public.inquiries where id = v_ai2)
+             || ' event_actor_null=' || (select actor_id is null from public.inquiry_events where message_id = v_msg2 and type = 'reply_sent')
+             || ' f1=' || pg_temp.m13_job(v_ai2, 'follow_up_1')
+             || ' f1_due_48h=' || (pg_temp.m13_due(v_ai2, 'follow_up_1') = now() + interval '48 hours');
+  perform pg_temp.m13_send(v_ai2, pg_temp.m13_id(v_ai2, 'follow_up_1'), null);
+  rep := rep || ' | f1=' || pg_temp.m13_job(v_ai2, 'follow_up_1')
+             || ' f2=' || pg_temp.m13_job(v_ai2, 'follow_up_2')
+             || ' f2_due_48h=' || (pg_temp.m13_due(v_ai2, 'follow_up_2') = now() + interval '48 hours');
+  perform pg_temp.m13_send(v_ai2, pg_temp.m13_id(v_ai2, 'follow_up_2'), null);
+  rep := rep || ' | f2=' || pg_temp.m13_job(v_ai2, 'follow_up_2')
+             || ' jobs=' || (select count(*) from public.ai_jobs where inquiry_id = v_ai2) || E'\n';
+
+  -- follow_up_count 1: follow-up 2 is never scheduled; 0: no follow-up at all (PRD AI-4, AI-10)
+  update public.business_ai_settings set follow_up_count = 1 where business_id = v_biz_a;
+  v_ai3 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q3', 'm', null, null, null);
+  perform pg_temp.m13_send(v_ai3, pg_temp.m13_id(v_ai3, 'reply'), null);
+  perform pg_temp.m13_send(v_ai3, pg_temp.m13_id(v_ai3, 'follow_up_1'), null);
+  rep := rep || 'm13 follow_ups=1: f1=' || pg_temp.m13_job(v_ai3, 'follow_up_1') || ' f2=' || pg_temp.m13_job(v_ai3, 'follow_up_2');
+  update public.business_ai_settings set follow_up_count = 0 where business_id = v_biz_a;
+  v_ai4 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q4', 'm', null, null, null);
+  perform pg_temp.m13_send(v_ai4, pg_temp.m13_id(v_ai4, 'reply'), null);
+  v_ai5 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q5', 'm', null, null, null);
+  perform pg_temp.m13_send(v_ai5, null, v_owner_a);
+  rep := rep || ' follow_ups=0: after_ai_reply(reply,f1)=' || pg_temp.m13_job(v_ai4, 'reply') || ',' || pg_temp.m13_job(v_ai4, 'follow_up_1')
+             || ' after_manual_reply(reply,f1)=' || pg_temp.m13_job(v_ai5, 'reply') || ',' || pg_temp.m13_job(v_ai5, 'follow_up_1') || E'\n';
+  update public.business_ai_settings set follow_up_count = 2 where business_id = v_biz_a;
+
+  -- Cancellations (PRD AI-7, AI-11, AI-12, STAT-3, STAT-4). A customer reply cancels the follow-up:
+  v_ai6 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q6', 'm', null, null, null);
+  perform pg_temp.m13_send(v_ai6, pg_temp.m13_id(v_ai6, 'reply'), null);
+  insert into public.messages (business_id, inquiry_id, customer_id, direction, status, from_email, to_email,
+                               subject, content, body_text, rfc_message_id, received_at)
+  select i.business_id, i.id, i.customer_id, 'inbound', 'received', i.customer_email, 'reply+x@in.test',
+         'Re: AI', 'Thanks', 'Thanks', '<' || gen_random_uuid() || '@example.test>', now()
+  from public.inquiries i where i.id = v_ai6;
+  v_ai7  := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q7', 'm', null, null, null);
+  v_ai8  := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q8', 'm', null, null, null);
+  v_ai9  := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q9', 'm', null, null, null);
+  v_ai10 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q10', 'm', null, null, null);
+  v_job  := pg_temp.m13_id(v_ai9, 'reply');
+  v_job2 := pg_temp.m13_id(v_ai10, 'reply');
+  -- v_ai10's job is past the point of no return (the runner set it to 'sending')
+  update public.ai_jobs set status = 'sending', attempt_count = 1, last_attempt_at = now(),
+                            locked_until = now() + interval '5 minutes'
+   where id = v_job2;
+
+  -- As owner B: A's AI settings and jobs are invisible and untouchable
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select count(*) into v_cnt from public.business_ai_settings where business_id = v_biz_a;  rep := rep || 'm13 B: read_A_settings=' || v_cnt;
+  update public.business_ai_settings set about = 'Hacked' where business_id = v_biz_a;
+  get diagnostics v_cnt = row_count;                         rep := rep || ' update_A_settings=' || v_cnt;
+  select count(*) into v_cnt from public.ai_jobs;            rep := rep || ' read_A_jobs=' || v_cnt;
+  v_ok := public.cancel_ai_job(v_job);                       rep := rep || ' cancel_A_job=' || v_ok;
+  execute 'reset role';
+  rep := rep || ' A_job_after=' || pg_temp.m13_job(v_ai9, 'reply') || E'\n';
+
+  -- As owner A: mark answered, archive + restore, Cancel, and a 'sending' job is never cancelled
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  v_ok := public.mark_inquiry_answered(v_ai7);
+  v_ok := public.set_inquiry_archived(v_ai8, true);
+  v_ok := public.set_inquiry_archived(v_ai8, false);
+  v_ok := public.cancel_ai_job(v_job);                       v_txt := 'owner_cancel=' || v_ok;
+  v_ok := public.cancel_ai_job(v_job);                       v_txt := v_txt || ' again=' || v_ok;
+  v_ok := public.mark_inquiry_answered(v_ai10);              v_txt2 := 'sending: mark_answered=' || v_ok;
+  v_ok := public.cancel_ai_job(v_job2);                      v_txt2 := v_txt2 || ' cancel_ai_job=' || v_ok;
+  execute 'reset role';
+  rep := rep || 'm13 cancel: customer_reply f1=' || pg_temp.m13_job(v_ai6, 'follow_up_1')
+             || ' marked_answered reply=' || pg_temp.m13_job(v_ai7, 'reply')
+             || ' archived reply=' || pg_temp.m13_job(v_ai8, 'reply')
+             || ' jobs_after_restore=' || (select count(*) from public.ai_jobs where inquiry_id = v_ai8)
+             || ' ' || v_txt || ' reply=' || pg_temp.m13_job(v_ai9, 'reply')
+             || ' | ' || v_txt2 || ' job=' || pg_temp.m13_job(v_ai10, 'reply') || E'\n';
+
+  -- claim_ai_jobs reclaims an expired running or sending lease; never a live lease or a future job
+  v_ai11 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q11', 'm', null, null, null);
+  v_ai12 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q12', 'm', null, null, null);
+  update public.ai_jobs set status = 'running', attempt_count = 1, locked_until = now() - interval '1 minute'
+   where id = pg_temp.m13_id(v_ai11, 'reply');
+  update public.ai_jobs set status = 'sending', attempt_count = 1, locked_until = now() - interval '1 minute'
+   where id = pg_temp.m13_id(v_ai12, 'reply');
+  select count(*) filter (where c.inquiry_id in (v_ai11, v_ai12)),
+         count(*) filter (where c.inquiry_id not in (v_ai11, v_ai12))
+    into v_cnt, v_cnt2
+    from public.claim_ai_jobs(1000) c where c.business_id = v_biz_a;
+  rep := rep || 'm13 claim: reclaimed_expired=' || v_cnt || ' other_A_jobs_claimed=' || v_cnt2
+             || ' after(status,attempts)=' || (select status || ',' || attempt_count from public.ai_jobs where id = pg_temp.m13_id(v_ai11, 'reply'))
+             || ';' || (select status || ',' || attempt_count from public.ai_jobs where id = pg_temp.m13_id(v_ai12, 'reply')) || E'\n';
+
+  -- Turning AI off cancels every pending job of the business, except one already sending (PRD AI-7)
+  v_ai13 := public.submit_inquiry(v_src_ai, 'Ann', 'ann@example.test', 'Q13', 'm', null, null, null);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  update public.business_ai_settings set enabled = false where business_id = v_biz_a;
+  execute 'reset role';
+  rep := rep || 'm13 off: scheduled=' || pg_temp.m13_job(v_ai13, 'reply')
+             || ' running=' || pg_temp.m13_job(v_ai11, 'reply')
+             || ' lease_cleared=' || (select locked_until is null from public.ai_jobs where id = pg_temp.m13_id(v_ai11, 'reply'))
+             || ' sending=' || pg_temp.m13_job(v_ai10, 'reply')
+             || ' pending_left=' || (select count(*) from public.ai_jobs where business_id = v_biz_a and status in ('scheduled', 'running'));
+  -- The sending job still completes, but AI is off, so no follow-up is scheduled
+  perform pg_temp.m13_send(v_ai10, v_job2, null);
+  rep := rep || ' sent_after_off(reply,f1)=' || pg_temp.m13_job(v_ai10, 'reply') || ',' || pg_temp.m13_job(v_ai10, 'follow_up_1') || E'\n';
+
+  -- Anon: no AI table or RPC access
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  execute 'set local role anon';
+  begin select count(*) into v_cnt from public.ai_jobs; rep := rep || 'm13 anon: select ai_jobs=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || 'm13 anon: select ai_jobs=denied'; end;
+  begin select count(*) into v_cnt from public.business_ai_settings; rep := rep || ' select ai_settings=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' select ai_settings=denied'; end;
+  begin perform public.cancel_ai_job(v_job2); rep := rep || ' cancel_ai_job=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' cancel_ai_job=denied'; end;
+  begin perform public.claim_ai_jobs(1); rep := rep || ' claim_ai_jobs=ALLOWED(BAD)';
+  exception when insufficient_privilege then rep := rep || ' claim_ai_jobs=denied'; end;
+  execute 'reset role';
 
   -- Always roll back
   raise exception E'SMOKE TEST (rolled back)\n%', rep;

@@ -1,8 +1,6 @@
 import "server-only";
-import { getProfile, requireBusiness } from "@/lib/dal";
-import { replySubject, signatureFor } from "@/lib/email/reply-content";
+import { requireBusiness } from "@/lib/dal";
 import { describeSendError } from "@/lib/email/send-errors";
-import { formatAddress, resolveSender, senderEnvFromProcess } from "@/lib/email/sender";
 import {
   buildTimeline,
   firstNewMessageId,
@@ -35,10 +33,6 @@ export type InquiryDetail = {
    * Hides "Mark as unanswered" (STAT-3).
    */
   hasSentReply: boolean;
-  /** The signed-in owner's name, for the initials on their side of the thread. */
-  ownerName: string;
-  /** What the composer shows above and below the textarea: the email as the customer will get it. */
-  composer: ReplyComposerContext;
   /** The connected website it came from; null when that website was removed. */
   sourceName: string | null;
   timeline: TimelineItem[];
@@ -47,18 +41,8 @@ export type InquiryDetail = {
   /** For the "Delete customer" dialog: everything that would be removed with the customer. */
   customerInquiryCount: number;
   customerMessageCount: number;
-};
-
-export type ReplyComposerContext = {
-  /** `Customer Name <customer@example.com>` */
-  to: string;
-  /** `Sender Name <sender@example.com>`, as customers see it. */
-  from: string;
-  subject: string;
-  /** The signature added below the reply. */
-  signature: string;
-  /** The email quotes the customer's latest reply (true) or their original message (false). */
-  quotesCustomerReply: boolean;
+  /** The request time, for the "Today" / "Yesterday" day chips in the conversation (PRD DET-4a). */
+  now: number;
 };
 
 const DETAIL_COLUMNS =
@@ -70,7 +54,7 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
   if (!idSchema.safeParse(id).success) return null;
   const { supabase, business } = await requireBusiness();
 
-  const [inquiry, messages, events, sources, profile] = await Promise.all([
+  const [inquiry, messages, events, sources] = await Promise.all([
     supabase
       .from("inquiries_view")
       .select(DETAIL_COLUMNS)
@@ -94,7 +78,6 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
       .in("type", [...TIMELINE_EVENT_TYPES])
       .order("created_at", { ascending: true }),
     supabase.from("inquiry_sources").select("id, name").eq("business_id", business.id),
-    getProfile(),
   ]);
 
   if (inquiry.error) throw inquiry.error;
@@ -151,18 +134,11 @@ export async function getInquiryDetail(id: string): Promise<InquiryDetail | null
     hasSentReply: messageRows.some(
       (m) => m.direction === "outbound" && m.status === "sent" && new Date(m.created_at).getTime() >= clock,
     ),
-    ownerName: profile.fullName,
-    composer: {
-      to: formatAddress(customerName, customerEmail),
-      from: resolveSender(business, senderEnvFromProcess()).from,
-      subject: replySubject(row.subject ?? ""),
-      signature: signatureFor(business, profile.fullName),
-      quotesCustomerReply: messageRows.some((m) => m.direction === "inbound" && m.content.trim() !== ""),
-    },
     sourceName: (sources.data ?? []).find((s) => s.id === row.source_id)?.name ?? null,
     timeline,
     firstNewMessageId: firstNewMessageId(timeline, isUnread, row.seen_until),
     customerInquiryCount: inquiryCount.count ?? 0,
     customerMessageCount: messageCount.count ?? 0,
+    now,
   };
 }

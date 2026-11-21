@@ -4,7 +4,7 @@
 |---|---|
 | Audience | Developers working on Flowdesk |
 | Related | [PRD.md](PRD.md) (what and why), [DB.md](DB.md) (database schema, RLS, functions) |
-| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5) |
+| Status | MVP Phases 0–7 built. Phases 10–11 (ongoing conversations: follow-ups and customer replies) built 2026-11-20, including Phase 11's real end-to-end test through a tunnel (§10.5). Phase 12 (AI replies and follow-ups, §18) agreed and documented 2026-11-20, **not built** |
 | Last updated | 2026-11-20 |
 
 > **Before writing code:** this project uses **Next.js 16**, which differs from older versions. Read the relevant guide in `node_modules/next/dist/docs/` first (see `AGENTS.md`). The guides most relevant here:
@@ -49,7 +49,13 @@ flowchart LR
     WH -- "import as inbound message (service role)" --> DB
     WH -- "customer-replied notification" --> RS
     RS -- "notification emails" --> Owner
+    CRON["pg_cron (every minute)"] -. "POST /api/cron/ai-jobs (Phase 12)" .-> AIR
+    AIR["AI runner<br/>/api/cron/ai-jobs"] -- "claim due jobs, write messages (service role)" --> DB
+    AIR -- "write reply text" --> AN[Anthropic API]
+    AIR -- "send AI reply / follow-up" --> RS
 ```
+
+Phase 12 adds the dotted path: a Supabase cron job pokes the AI runner once a minute; the runner writes due AI replies and follow-ups with Claude and sends them like manual replies (§18).
 
 The system has two independent parts:
 - **Business websites.** Their own design, technology and hosting. They only need to send an HTTP POST to the intake API with a form key.
@@ -93,6 +99,7 @@ The system has two independent parts:
 | `next-themes` | dep | Light/dark toggle (class strategy, matching `@custom-variant dark` in `globals.css`) |
 | `vitest` | dev dep | Unit tests for pure logic (validation, origin matching, reply content, formatting) |
 | `html-to-text`, `@types/html-to-text` | dep, dev dep | Phase 11: converts HTML-only customer replies to plain text on the server (§10.4). Today it is only a transitive dependency of React Email, so it is added directly |
+| `@anthropic-ai/sdk` | dep | Phase 12: the official Anthropic TypeScript SDK, used only in `lib/ai/` (server-only) to write AI replies and follow-ups (§18.5) |
 | shadcn components | via CLI/MCP | `sidebar`, `card`, `table`, `badge`, `input`, `textarea`, `label`, `field`, `select`, `tabs`, `dialog`, `alert-dialog`, `dropdown-menu`, `avatar`, `separator`, `skeleton`, `sonner`, `chart` (brings Recharts), `pagination`, `tooltip`, `breadcrumb`, `empty`, `spinner`. Check availability with the shadcn MCP first |
 
 ### 2.3 External services
@@ -102,6 +109,8 @@ The system has two independent parts:
 | **Vercel** | Hosting, preview deployments, logs | Preview → dev DB; Production → prod DB |
 | **Supabase** | Postgres, Auth (email/password, invites), Storage (logos) | Dev: `zbpimhaqjuabdzjruxjd`. Prod: new project before launch |
 | **Resend** | Reply emails, notifications, Supabase Auth emails via SMTP, and **receiving** customer replies (inbound address + `email.received` webhook) | One account. Per environment: a send-only API key, and a full-access key used only to read received emails |
+| **Anthropic** (Phase 12) | Writing AI replies and follow-ups with **Claude Opus 5.5** (`claude-opus-5-5`) | One Flowdesk account; one API key per environment (`ANTHROPIC_API_KEY`). Flowdesk pays for every business's AI messages |
+| **Supabase `pg_cron` + `pg_net`** (Phase 12) | Calls the AI runner route every minute (DB.md §7.5) | Production (and a tunnel test in dev); dev otherwise uses a script (§18.7) |
 
 ---
 
@@ -109,14 +118,14 @@ The system has two independent parts:
 
 | Topic | Rule |
 |---|---|
-| **Proxy** | `proxy.ts` (the Next 16 name for middleware) only **refreshes the Supabase session** and does **optimistic redirects** (no session → `/login`). It never does database lookups or real authorization. Its matcher excludes static assets, **`/api/v1/`** and **`/api/webhooks/`**, so the public intake and the Resend webhook stay fast and are never redirected to `/login`. |
+| **Proxy** | `proxy.ts` (the Next 16 name for middleware) only **refreshes the Supabase session** and does **optimistic redirects** (no session → `/login`). It never does database lookups or real authorization. Its matcher excludes static assets, **`/api/v1/`**, **`/api/webhooks/`** and (Phase 12) **`/api/cron/`**, so the public intake, the Resend webhook and the AI runner stay fast and are never redirected to `/login`. |
 | **Cache Components** | With `cacheComponents: true`, reading `cookies()`/`headers()` outside `<Suspense>` is a build error. Any component that reads the session sits **inside a `<Suspense>` boundary**. Static chrome (sidebar frame, headings) renders into the static shell; user data streams in. Never `await` the session at the top level of a layout. Push it into a child component behind a boundary. |
 | **Escape hatch** | While building a route, `export const instant = false` may be used temporarily to let it block on the server. Remove it once the route follows the Suspense pattern. |
 | **Data Access Layer (DAL)** | All session and membership reads go through `lib/dal.ts` (`server-only`). Pages, server actions and route handlers call the DAL; they never read cookies or query memberships directly. |
 | **Caching tenant data** | **No server-side caching of tenant data** in the MVP (no `use cache` on inquiry, customer or message queries). This avoids cross-tenant cache mistakes; RLS queries are fast enough. The DAL uses React `cache()` for per-request de-duplication. `use cache: private` may later wrap the identity lookup only, to make navigations instant, but never the suspension check. |
 | **Cache keys** | If `use cache` is ever used, keys and tags contain only stable ids, never emails or other personal data (keys are stored in plain text). |
 | **Mutations** | Server Actions (`'use server'`) in `lib/actions/*`. Each one: (1) calls the DAL, (2) validates input with zod, (3) performs the write, (4) calls `refresh()` from `next/cache` so the client router shows fresh data, (5) returns `{ ok: true } \| { ok: false, error }`. Forms use `useActionState` for pending and error states. |
-| **Background work** | `after()` from `next/server` for work that must not delay the response: the new-inquiry, customer-replied and misdirected-reply notification emails. |
+| **Background work** | `after()` from `next/server` for work that must not delay the response: the new-inquiry, customer-replied and misdirected-reply notification emails, and (Phase 12) the AI runner's work after it has answered the cron call. Work that must happen **at a set time** (AI replies and follow-ups) is triggered by Supabase `pg_cron` calling a route every minute (§18), not by timers in the app. |
 | **Route props** | Use the global `PageProps<'/route'>` / `LayoutProps<'/route'>` helpers (already used in `app/layout.tsx`). `params` and `searchParams` are Promises. |
 | **Prefetching** | `partialPrefetching` is on. Links to `/inquiries/[id]` from lists may use `prefetch={true}` where instant opening is worth one server call per link. |
 
@@ -145,6 +154,7 @@ app/
     settings/business/page.tsx
     settings/email/page.tsx
     settings/integration/page.tsx
+    settings/ai/page.tsx             AI replies tab (Phase 12, §18.2)
     settings/account/page.tsx
   admin/
     layout.tsx                       Guard: requirePlatformAdmin()
@@ -153,12 +163,13 @@ app/
     businesses/[id]/page.tsx
   api/v1/forms/[formKey]/inquiries/route.ts   Public intake (POST, OPTIONS)
   api/webhooks/resend/inbound/route.ts       Resend email.received webhook (POST), Phase 11 (§10.2)
+  api/cron/ai-jobs/route.ts          AI runner trigger (POST, bearer CRON_SECRET), Phase 12 (§18.4)
   form-result/page.tsx               Public fallback result page for plain HTML forms (§7.3)
 components/
   ui/                                shadcn components (generated, do not hand-edit beyond variants)
   app/                               Owner-area components: app-sidebar, stat-card, inquiry-table,
                                      status-badge, timeline, reply-composer, code-snippet, …
-  app/inquiry-detail/thread-view.tsx Client wrapper for the chat thread: collapse, "New" marker, scroll (Phase 10)
+  app/inquiry-detail/thread-view.tsx Client scroll region of the chat window: "New" marker, scroll (Phase 10, redesigned 2026-11-20)
   admin/                             Admin components
 emails/
   reply-email.tsx                    Customer reply template
@@ -173,7 +184,10 @@ lib/
   email/                             sender.ts, reply-content.ts, send-errors.ts, notify.ts, render.ts
   inbound/                           parse.ts (pure: addresses, headers, auto-reply check, plain text,
                                      quote stripping), process.ts (the import pipeline), Phase 11
-  inquiry-list.ts, inquiry-timeline.ts  Pure list and thread helpers (sort orders, collapse range)
+  ai/                                Phase 12 (§18): client.ts (lazy Anthropic client, server-only),
+                                     prompt.ts (pure: system prompt and inputs), generate.ts (the Claude
+                                     call), runner.ts (claim, check, write, send, retry), errors.ts
+  inquiry-list.ts, inquiry-timeline.ts  Pure list and thread helpers (sort orders, message grouping)
   format.ts                          Date and time formatting in the business timezone
   queries/dashboard.ts               Dashboard reads (stats, chart, recent, needs attention, feed)
   time.ts                            requestTime(): the clock for server components, read only after a request-time API (§3)
@@ -198,6 +212,7 @@ scripts/
   dev-auth-link.ts                   Prints invite / recovery links without sending email (dev only)
   test-site/serve.ts                 Local test website on port 5500 (HTML + JavaScript forms), `npm run test-site`
   simulate-inbound.ts                Posts a signed, simulated customer reply to the local webhook, `npm run simulate:inbound` (§10.5)
+  run-ai-jobs.ts                     Runs due AI jobs against the local server, `npm run ai:run` (Phase 12, §18.7)
 proxy.ts                             (existing) calls the session refresh
 docs/                                PRD.md, Tech.md, DB.md, ui-rules.md
 ```
@@ -213,7 +228,7 @@ docs/                                PRD.md, Tech.md, DB.md, ui-rules.md
 | Browser | `utils/supabase/client.ts` | Publishable | Yes | Logo upload to Storage only (direct upload). Everything else goes through the server |
 | Server (user) | `utils/supabase/server.ts` | Publishable + user cookies | **Yes** | All owner reads, and owner writes allowed by RLS and grants (settings, `read_at`, deletes, status RPCs) |
 | Proxy | `utils/supabase/middleware.ts` | Publishable + request cookies | Yes | Session refresh only |
-| **Admin (new)** | `utils/supabase/admin.ts` | **`SUPABASE_SECRET_KEY`** | **Bypassed** | Only: (1) the intake route, (2) the `/admin` area, (3) **message writes** for replies (§9.2), (4) the notification jobs, (5) dev seeding, (6) the **inbound webhook pipeline** (§10.3), which has no signed-in user and is authorised by the webhook signature instead |
+| **Admin (new)** | `utils/supabase/admin.ts` | **`SUPABASE_SECRET_KEY`** | **Bypassed** | Only: (1) the intake route, (2) the `/admin` area, (3) **message writes** for replies (§9.2), (4) the notification jobs, (5) dev seeding, (6) the **inbound webhook pipeline** (§10.3), which has no signed-in user and is authorised by the webhook signature instead, (7) the **AI runner** (§18.4), authorised by `CRON_SECRET` |
 
 ```ts
 // utils/supabase/admin.ts
@@ -474,8 +489,8 @@ Plain HTML:
   <input type="hidden" name="_redirect" value="https://YOUR-SITE/thank-you">
   <input type="hidden" name="_error_redirect" value="https://YOUR-SITE/contact-error">
 
-  <p><small>We use your details only to respond to your inquiry.
-     See our <a href="https://YOUR-SITE/privacy">privacy policy</a>.</small></p>
+  <p><small>We use your details only to respond to your inquiry. Replies may be
+     prepared with the help of AI. See our <a href="https://YOUR-SITE/privacy">privacy policy</a>.</small></p>
   <button type="submit">Send</button>
 </form>
 ```
@@ -505,14 +520,15 @@ if (!res.ok) {
 | Reply-To | The inquiry's **reply address** `reply+{inquiries.reply_token}@{INBOUND_EMAIL_DOMAIN}` (agreed 2026-11-20, PRD REP-4). Fallback when `INBOUND_EMAIL_DOMAIN` is empty: `reply_to_email ?? email` | same. Dev uses Resend's managed `*.resend.app` receiving domain |
 | BCC | `email` if `bcc_replies` | same |
 
-`resolveSender(business, env, replyToken?)` returns the reply address when both a token and `env.inboundDomain` are set (`senderEnvFromProcess()` reads `INBOUND_EMAIL_DOMAIN`), and the fallback otherwise. The pure helpers `replyAddress(token, domain)` and `parseReplyToken(address, domain)` build and read the address. `parseReplyToken` accepts only `reply+<32 hex>@<domain>`, case-insensitive, and returns null for anything else. The composer's From / To / Subject line never shows the Reply-To. `reply_token` is read on the server only and never sent to the browser.
+`resolveSender(business, env, replyToken?)` returns the reply address when both a token and `env.inboundDomain` are set (`senderEnvFromProcess()` reads `INBOUND_EMAIL_DOMAIN`), and the fallback otherwise. The pure helpers `replyAddress(token, domain)` and `parseReplyToken(address, domain)` build and read the address. `parseReplyToken` accepts only `reply+<32 hex>@<domain>`, case-insensitive, and returns null for anything else. The composer shows no address lines (messenger-style chat window, agreed 2026-11-20), so the Reply-To is never shown. `reply_token` is read on the server only and never sent to the browser.
 
 Until the domain exists, `create_business_with_owner` stores a placeholder `sender_email` (`{slug}@mail.flowdesk.invalid`). After the domain is verified, a one-off SQL update rewrites placeholder addresses.
 
 Platform emails (new-inquiry, customer-replied and misdirected-reply notifications) are sent from `"Flowdesk" <notifications@{PLATFORM_SENDING_DOMAIN}>`, or from `RESEND_FROM_EMAIL` in dev. They have **no** Reply-To pointing at an inbound address, so answering one can never loop back into an inquiry.
 
 ### 8.2 Templates (`emails/`)
-- **`reply-email.tsx`.** Business logo header (public URL of `logo_path`), or the business name when there is no logo, then the owner's text (line breaks kept), the signature, a divider, and "On {date}, {author} wrote:" with the quoted message. The quote is the customer's **latest message**: their latest imported reply (its `content`, `from_name` or the customer's name, and `received_at`), or the original inquiry when they have not replied (PRD REP-6). The `ReplyParts` shape (`customerName`, `receivedAt`, `original`) is unchanged; `sendReply` passes different values in. No Flowdesk footer: the email carries the business's identity. The plain-text version is built by `buildReplyText()` in `lib/email/reply-content.ts`, not by React Email's converter, so it is exactly what `messages.body_text` stores and "Show full email" displays. User text is rendered as text nodes and is never injected as raw HTML.
+- **`reply-email.tsx`.** Business logo header (public URL of `logo_path`), or the business name when there is no logo, then the owner's text (line breaks kept), the signature, a divider, and "On {date}, {author} wrote:" with the quoted message. The quote is the customer's **latest message**: their latest imported reply (its `content`, `from_name` or the customer's name, and `received_at`), or the original inquiry when they have not replied (PRD REP-6). The `ReplyParts` shape (`customerName`, `receivedAt`, `original`) is unchanged; `sendReply` passes different values in. No Flowdesk footer: the email carries the business's identity. The plain-text version is built by `buildReplyText()` in `lib/email/reply-content.ts`, not by React Email's converter, so it is exactly what `messages.body_text` stores (kept for support; the app no longer displays it since the chat-window redesign of 2026-11-20). User text is rendered as text nodes and is never injected as raw HTML.
+  - **AI messages (Phase 12):** the same template and `buildReplyText()`, with an optional `aiNote` part: one small muted line under the signature, `en.emails.reply.aiNote` = "This reply was prepared with the help of AI." (PRD AI-21). It is always set for AI messages and never for manual ones, in both the HTML and the plain text.
 - **`new-inquiry-email.tsx`.** Flowdesk-branded. Customer name, subject, the first 300 characters of the message, the source name, the received time (business timezone) and an "Open in Flowdesk" button linking to `{APP_URL}/inquiries/{id}`.
 - **`customer-reply-email.tsx`** (Phase 11). Flowdesk-branded, like the new-inquiry email. The customer's name, the inquiry subject, the first 300 characters of the reply's `content`, the received time (business timezone), an "Open in Flowdesk" button, and a footer saying it can be turned off in Settings → Email. Subject: `{name} replied: {subject}`. Copy under `en.emails.customerReply`.
 - **`misdirected-reply-email.tsx`** (Phase 11). Flowdesk-branded. "Your email didn't reach {customer name}": it explains that emails sent from the owner's own inbox to a reply address go to Flowdesk, not to the customer, and asks them to reply in Flowdesk. An "Open in Flowdesk" button. It does not repeat the owner's text. Subject: `Not delivered to {name}: {subject}`. Copy under `en.emails.misdirectedReply`.
@@ -538,6 +554,8 @@ The existing `sendEmail()` wrapper should be extended:
 | `received` | Inbound only: an imported customer reply | Left bubble, no badge |
 
 A `sending` row older than 2 minutes means the process died mid-send. It is shown as "Unknown: check before retrying" and offers Retry.
+
+**AI messages (Phase 12)** use the same statuses but never show Retry: the AI runner retries them automatically and recovers a stuck `sending` row itself (§18.4, PRD AI-24).
 
 **Follow-ups (agreed 2026-11-20, PRD REP-11).** Any number of outbound messages per inquiry. Migration 10 dropped `messages_one_outbound_per_inquiry` (it allowed one per inquiry, 2026-11-08). A double submit still cannot send twice: the composer's message id is the primary key, so a repeat hits `23505` before the provider is called. Two tabs can each send their own follow-up, which is now allowed.
 
@@ -677,7 +695,7 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 | Weekly chart | `rpc('get_inquiry_activity', { p_business_id, p_days: 7 })` (the last 7 days, ending today in the business timezone) → `currentWeek()` in `lib/activity-week.ts` picks the current Monday to Sunday week and fills days after today with 0 → shadcn `chart` (bar), labelled Mon … Sun (agreed 2026-11-20, PRD DASH-2) |
 | Recent inquiries | `inquiries_view`, `archived_at is null`, order `created_at desc`, limit 5. Unchanged by customer replies (PRD DASH-3): rows keep the received time ("4 hours ago") and show the message-count icon (shared `InquiryRow`) |
 | Needs attention | `inquiries_view`, `answered_at is null and archived_at is null`, limit 3. Phase 10: order `last_activity_at asc`. Phase 11: order `last_customer_message_at asc` (the partial index), and `InquirySummary.waitingSince` = `last_customer_message_at` drives "waiting {age}". Links to `inquiriesHref({ status: "unanswered", sort: "activity_asc" })` |
-| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 6. Phase 11 adds `customer_replied` ("{name} replied", `RiReplyLine` in `components/app/event-icons.tsx`) |
+| Activity feed | `inquiry_events` joined to `inquiries (subject, customer_name)`, order `created_at desc`, limit 6. Phase 11 adds `customer_replied` ("{name} replied", `RiReplyLine` in `components/app/event-icons.tsx`). Phase 12: a `reply_sent` event whose message has `ai_job_id` reads "AI replied to {name}" (the feed query also selects `messages.ai_job_id`; PRD AI-27) |
 | Empty state | When `total = 0`: a shadcn `Empty` linking to Settings → Integration |
 
 ### 11.3 Inquiry list (`/inquiries`)
@@ -715,7 +733,7 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 - **Timeline** (`lib/inquiry-timeline.ts`): messages merged with the non-message events (`marked_answered`, `marked_unanswered`, `archived`, `restored`) by time. `reply_sent`, `reply_failed` and `customer_replied` events are not repeated here, because the message bubble already shows them; they appear in the dashboard feed. Inbound items carry `state 'received'`, `fromName`, `fromEmail`, `attachmentNames`, `isTruncated`, and `differentSender` (`fromEmail` ≠ the inquiry's customer email, case-insensitive). A `restored` event with a null actor is labelled "Restored because the customer replied".
 - **Derived flags:**
   - `hasSentReply` = a sent outbound message with `created_at >= last_customer_message_at` (the answering-reply rule, §9.2). It decides whether "Mark as unanswered" shows
-  - `composer.quotesCustomerReply` = an inbound message exists (the signature note then says the customer's latest reply is quoted)
+  - (`composer.quotesCustomerReply` and the composer's To / From / Subject / signature fields are removed with the chat-window redesign, 2026-11-20: the composer no longer shows them)
   - `firstNewMessageId` = when `is_unread`, the first inbound message with `received_at > seen_until` (any inbound message when `seen_until` is null)
 - **Mark as read:** a small client component calls the `markRead` server action once on mount if the inquiry is unread. This avoids writing during render. "Mark as unread" sets `read_at = null`.
 - **Actions** (server actions → RPCs from DB.md §7.3):
@@ -724,29 +742,39 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
   - `set_inquiry_archived`
   - delete inquiry: user client `.delete()` + `AlertDialog`, then redirect to `/inquiries`
   - delete customer: user client `.delete()` on `customers` (cascade) + `AlertDialog` that lists the number of inquiries to be deleted
-- **Reply composer:** a `Textarea` with a character counter (max 10,000), Send disabled while pending or empty, toasts via `sonner`, and failed messages showing Retry.
+- **Reply composer:** a messenger-style input bar (see "Chat window" below): an auto-growing `Textarea`, an icon Send button, a character counter shown only near the limit (max 10,000), Send disabled while pending or empty, toasts via `sonner`, and failed messages showing Retry.
 - **UI (agreed 2026-11-08):**
   - **Scope:** the detail page is built in Phase 5 without the composer. The composer, Retry and the reply email come in Phase 6. Until then the composer slot is empty (no "coming soon" text), and a failed reply shows "Failed: {reason}" without a Retry button
-  - **Layout:** two columns from `lg` up. Left: the thread and the composer. Right: the customer card and the details card (status, received time in the business timezone, **last activity** (Phase 11), website). One column below `lg`
-  - **Thread (chat bubbles, agreed 2026-11-20, PRD DET-4):** oldest first. The original inquiry is the first **left** (customer) bubble and keeps its "Original message" label and website line. Customer replies are left bubbles; the owner's replies are **right** bubbles labelled "You". Status events are thin centred rows. Bubbles are built from `Avatar` (initials) and Tailwind tokens: customer `bg-muted`, owner a primary tint such as `bg-primary/10` with a border, `max-w-[85%]` (90% on small screens). No new primitive
-  - **Owner bubbles:** what the owner wrote; beneath the bubble, the status badge (Sent / Failed with the reason / Unknown if `sending` for over 2 minutes) and the time; Retry as before; a "Show full email" toggle inside the bubble (`body_text`: signature and quote)
-  - **Customer reply bubbles:** name, time and content; "(No message text)" when empty; "Sent from {address}" when the sender differs; "{n} attachments not imported: a.jpg, b.pdf"; "This message was shortened because it was very long" when `is_truncated`; "Show full email" with `body_text`
-  - **`ThreadView`** (`components/app/inquiry-detail/thread-view.tsx`, client): receives the server-rendered bubbles as children. It owns:
-    - **Collapse:** pure `collapseRange(entries, firstNewMessage)` in `lib/inquiry-timeline.ts`, where `entries` holds each thread entry's message number (0 = original) or null for an event. With more than 6 messages (the original counts as one), it shows the original, a "Show N earlier messages" button (shadcn `Collapsible`), then the last 4. Status events in the hidden range are hidden too, and N counts messages only. `firstNewIndex` and everything after it are never hidden
+  - **Layout:** two columns from `lg` up. Left: the chat window. Right: the customer card and the details card (status, received time in the business timezone, **last activity** (Phase 11), website), unchanged. One column below `lg`, with the cards below the chat window (unchanged)
+  - **Chat window (messenger redesign, agreed 2026-11-20, PRD DET-4 to DET-5, replaces the 2026-11-20 bubble thread):** one shadcn `Card` (no header) holding, top to bottom, the scrolling message region and the docked composer (or the archived note), separated by a border. Fixed height that fills the viewport below the page header (`h-[calc(100svh-…)]` with a minimum of about 28rem, on every screen size). The message region is a native `overflow-y-auto` div, so it can be scrolled programmatically; the page itself does not scroll the thread
+    - **Bubbles:** text only (`whitespace-pre-wrap`, `[overflow-wrap:anywhere]`), always in full, no avatars, names, labels or toggles, `max-w-[75%]` (85% below `sm`). Soft tinted colours from tokens: customer left, `bg-muted`, rounded with a small bottom-left corner; owner right, `bg-primary/10` with `border-primary/20` and normal foreground text, small bottom-right corner. The original inquiry is the first left bubble with its `message` only (no "Original message" label or website line). Empty inbound content shows "(No message text)" in muted italics. No new primitive
+    - **Day chips:** a centred `Badge variant="secondary"` before the first entry of each day in the business timezone: "Today", "Yesterday", else the date (`formatDayLabel(at, timeZone, now)` in `lib/format.ts`, pure, unit-tested)
+    - **Time / status line:** under a bubble, small muted text: customer "09:27"; owner "Sent · 09:24", or "Failed · 09:24" in destructive text with the reason and Retry beneath, or "Unknown · 09:24" with the help text and Retry. The `<time>` carries the full date and time in `title` (hover)
+    - **Grouping:** pure `groupThread()` in `lib/inquiry-timeline.ts` (unit-tested) marks each message as the last of its group or not. A group is consecutive messages from the same side on the same day with no event, day chip or "New" marker between them. Bubbles in a group are spaced tightly (`gap-1`), groups further apart (`gap-4`). Only the last of a group shows the time / status line; a failed or unknown message always shows its own line and Retry
+    - **Customer reply notes:** "Sent from {address}", "{n} attachments not imported: a.jpg, b.pdf", and "This message was shortened because it was very long" go in the muted line under that reply (always shown for it, even inside a group)
+    - **Status events:** centred `Badge variant="outline"` chips with muted text, "Marked as answered · 09:30" (no icon circle). The automatic restore keeps its "Restored because the customer replied" text
+    - **Removed:** "Show full email" (`full-email-toggle.tsx`), the "Original message" label, avatars, the "You" label and the status `Badge`. `body_text` stays stored and is no longer shown in the app
+  - **`ThreadView`** (`components/app/inquiry-detail/thread-view.tsx`, client): receives the server-rendered entries and owns the scroll region:
+    - **No collapse:** every message renders. `collapseRange` and its tests are removed
     - **"New" marker:** a `Separator` labelled "New" before `firstNewMessageId`
-    - **Scroll on mount (agreed 2026-11-20):** to the "New" marker when there is one; otherwise to the latest message only when the thread is taller than the viewport; otherwise no scroll (`scrollIntoView`, `block: "start"`)
-    - **Gotcha:** `MarkRead` calls `refresh()`, which re-renders the page as read and would remove the marker and re-collapse the new message. `ThreadView` therefore captures `firstNewIndex` and the collapse range in a `useState` initializer, once
+    - **Scroll on mount (DET-4c):** sets the region's `scrollTop` (not `scrollIntoView`, which would also scroll the page): to the "New" marker's offset when there is one, otherwise to the bottom
+    - **After a send or an imported reply** (the list re-renders with a new last entry): scroll to the bottom again
+    - **Gotcha:** `MarkRead` calls `refresh()`, which re-renders the page as read and would remove the marker. `ThreadView` therefore captures the first-new key in a `useState` initializer, once
+  - **AI in the conversation (Phase 12, PRD DET-4g; details in §18.6):**
+    - **Data:** the detail query also selects `messages.ai_job_id` and, with an RLS read, the inquiry's `ai_jobs` (kind, status, due_at, cancel_reason, skip_code, skip_reason, error_message, finished_at). `buildTimeline()` merges the jobs that are not `sent` (a sent job is its message) by time: a `scheduled` / `running` / `sending` job goes last; a `skipped`, `cancelled` or `failed` job sits at its `finished_at`
+    - **AI bubbles:** owner side (`groupThread` side `owner`), with a new theme token `--ai` (soft violet, light and dark values in `app/globals.css`, exposed as `--color-ai`): `bg-ai/10 border border-ai/25`. Status line "Sent by AI · 09:24", "Follow-up 1 by AI · …", "Follow-up 2 by AI · …". A failed AI message shows "Failed" and the plain-language reason with **no** Retry button
+    - **Scheduled row:** a muted right-aligned row after the last entry, "AI reply scheduled for 14:30" (or "AI follow-up 1 scheduled for Mon 14:30" when not today), with a ghost **Cancel** button: server action `cancelAiJob(jobId)` in `lib/actions/ai.ts` → `cancel_ai_job` RPC with the user client → `refresh()` and a toast
+    - **Chips** (same style as the status-event chips): "AI didn't reply: {reason}" (`skipped`; `daily_limit` and `ai_refused` have fixed texts), "AI reply cancelled: you replied" (one text per `cancel_reason`), "AI reply failed: {plain reason}" (`failed` with no message). Reasons are rendered as text nodes
   - **Actions:** in the header. "Mark as answered" (while unanswered) and "Archive" / "Restore" are buttons. "Mark as answered" is also offered after a customer reopened the inquiry. A "…" menu holds "Mark as unread", "Mark as unanswered" (only when `answered_manually` and no answering sent reply), and, set apart and in red, "Delete inquiry" and "Delete customer"
   - **Delete customer:** an `AlertDialog` that states what will be deleted (customer name, number of inquiries and messages; the count includes customer replies). No typed confirmation
   - **After an action:** Archive keeps you on the page with an "archived" banner, a Restore button and a toast. Mark as unread goes back to the list with a toast. Deleting an inquiry or a customer goes back to the list with a toast
   - **Archived inquiries are read-only:** the composer, Retry and the answered / unanswered actions are hidden until the inquiry is restored
   - **No "other inquiries" list:** the detail page does not list the customer's other inquiries (removed 2026-11-08 at the owner's request; PRD DET-1 still mentions it). The customer's inquiries remain reachable by searching the list for their email
   - **Back link:** "← Inquiries" returns to the exact list view the owner came from. The list links carry the view in a `back` search param. The detail page rebuilds the link from the parsed params with `inquiriesHref()`, so a crafted value can never redirect anywhere except `/inquiries?…`
-  - **Composer extras (Phase 6):** Ctrl/Cmd+Enter sends. A To / From / Subject line sits above the textarea. Below it, the business's actual signature is shown in muted text (agreed 2026-11-08), with a note that it and the customer's original message are added to the email. The draft is saved in the browser (`localStorage`, key `flowdesk:reply-draft:{inquiryId}`) if the owner leaves before sending. No confirmation dialog before sending
+  - **Composer (messenger bar, agreed 2026-11-20, PRD REP-1):** docked at the bottom of the chat window: a `Textarea` with `field-sizing-content`, one line high and growing to about 8 lines before it scrolls, `resize-none`, placeholder "Write your reply…", and an icon-only `Button size="icon"` (send icon, `aria-label` "Send reply", tooltip "Send (Ctrl+Enter)"). No card heading, no To / From / Subject, no signature preview, no quote note, no shortcut hint line. Enter adds a new line; Ctrl/Cmd+Enter sends. The character counter shows only from 9,000 characters (red over 10,000). The draft is saved in the browser (`localStorage`, key `flowdesk:reply-draft:{inquiryId}`) if the owner leaves before sending. No confirmation dialog before sending
   - **Replies (agreed 2026-11-08, follow-ups 2026-11-20):**
-    - **Composer always present.** It shows below the thread whenever the inquiry is not archived (`!inquiry.isArchived`), with no limit on replies. A failed reply does not block it; it keeps its own Retry button
-    - **Signature note:** says what will be quoted: the customer's latest reply when `quotesCustomerReply`, else their original message
-    - **While sending:** the Send button shows a spinner and "Sending…", and the textarea is locked. The reply appears in the thread when the provider answers (no optimistic insert)
+    - **Composer always present.** It is docked in the chat window whenever the inquiry is not archived (`!inquiry.isArchived`), with no limit on replies. A failed reply does not block it; it keeps its own Retry button. On an archived inquiry the same spot shows a muted note, "This inquiry is archived. Restore it to reply." (no button; Restore is in the header and the banner)
+    - **While sending:** the Send button shows a spinner, and the textarea is locked. The reply appears in the thread when the provider answers (no optimistic insert)
     - **After sending:** a saved reply (sent or failed) clears the text and the draft, resets the composer's message id, and a toast reports the result. Nothing saved (validation, network, duplicate id) keeps the text
     - **Retry** shows on failed and unknown replies, never on an archived inquiry. A failed reply cannot be discarded, and single messages cannot be deleted (PRD DET-4d)
 
@@ -755,10 +783,11 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 |---|---|
 | Business | User client `update` on `businesses` (column grants allow only the permitted fields). The timezone `Select` is built from `Intl.supportedValuesOf('timeZone')`. **Logo:** the browser client uploads directly to Storage `business-logos/{business_id}/logo-{ts}.{ext}` (Storage RLS, 1 MB, png/jpeg/webp), then a server action saves `logo_path` and deletes the previous file |
 | Email | **Built in Phase 6 with replies (agreed 2026-11-08); changed in Phase 11 (2026-11-20).** `sender_name`, `signature`, `bcc_replies`, plus a **Notifications** section with two `Switch`es: "Email me about new inquiries" (`notify_new_inquiry`) and "Email me when a customer replies" (`notify_customer_reply`), each with the help text "Sent to {business email}". The **Reply-to field is removed**: a muted note says "When customers answer, their replies appear in Flowdesk." `emailSettingsSchema` drops `replyToEmail` and adds `notifyNewInquiry` and `notifyCustomerReply` (booleans); the action no longer writes `reply_to_email`. The sender address is displayed read-only as the address customers actually see (`resolveSender()`, §8.1). An empty signature is saved as `null` (use the default). The Business tab does not exist yet, so both notification toggles live here (PRD §5.9) |
+| AI replies | **Phase 12 (agreed 2026-11-20), §18.2.** User client `update` on `business_ai_settings` (column grants, DB.md §8.3), validated with `aiSettingsSchema` in `lib/validation.ts`. One form, one Save. The switch is disabled with a hint while any of About, Services, Estimated prices or Working hours is empty (the DB check `business_ai_settings_required_when_enabled` is the backstop and its error is mapped to the same hint). Delay `Select` (5 min … 4 hours), follow-ups `Select` (None / 1 / 2), eight `Textarea`s with 2,000-character counters. Under the switch, while it is on: "Turning this off cancels {n} scheduled AI messages." A **Try it** card generates a preview without saving or sending |
 | Integration | Read-only: each source's name, allowed origins, key (with a copy button), and the HTML/JS snippets from §7.5 built with `NEXT_PUBLIC_APP_URL` |
 | Account | `profiles.full_name`; email change via `auth.updateUser({ email })`; password change via `auth.updateUser({ password })` |
 
-**Tab bar (agreed 2026-11-08):** `app/(app)/settings/layout.tsx` shows the "Settings" heading and a tab bar with only the tabs that exist (Account and Email for now). Each tab is a link; the active one comes from `usePathname()`. The sidebar's Settings link still opens `/settings/account`.
+**Tab bar (agreed 2026-11-08):** `app/(app)/settings/layout.tsx` shows the "Settings" heading and a tab bar with only the tabs that exist (Account and Email for now; Phase 12 adds "AI replies"). Each tab is a link; the active one comes from `usePathname()`. The sidebar's Settings link still opens `/settings/account`.
 
 ### 11.6 Admin area (`/admin`)
 - `app/admin/layout.tsx` calls `requirePlatformAdmin()`; every admin action calls it again.
@@ -823,6 +852,10 @@ Each section is its own server component inside its own `<Suspense>` boundary, s
 | `INBOUND_EMAIL_DOMAIN` | server | exists (dev, 2026-11-20) | The receiving domain for reply addresses (`reply+{token}@…`). Dev: Resend's `*.resend.app` domain. Prod: `inbound.<domain>`. Empty = replies fall back to the business's address and nothing is imported |
 | `RESEND_FULL_ACCESS_KEY` | server | exists (dev) | Full-access Resend key, used **only** by the inbound pipeline to read received emails (`getResendFullAccess()`, §10.1) |
 | `RESEND_WEBHOOK_SECRET` | server | exists (dev) | `whsec_…` signing secret of the `email.received` webhook. Dev: generated locally for `simulate:inbound`, replaced by the real `signing_secret` when a webhook is created |
+| `ANTHROPIC_API_KEY` | server | **add** (Phase 12) | Flowdesk's Anthropic key, read only by `lib/ai/client.ts` |
+| `CRON_SECRET` | server | **add** (Phase 12) | Random 32+ byte secret. The AI runner route accepts only `Authorization: Bearer {CRON_SECRET}`. The same value is stored in that environment's Supabase Vault as `ai_runner_secret` (DB.md §7.5) |
+| `AI_DAILY_LIMIT` | server | optional (Phase 12) | Max AI messages per business per 24 hours. Default `100` (PRD AI-25) |
+| `AI_PREVIEW_LIMIT` | server | optional (Phase 12) | Max "Try it" previews per business per hour. Default `20` |
 
 `.env*` files are git-ignored (already in `.gitignore`). On Vercel, set Preview values to the dev project and Production values to the prod project.
 
@@ -854,7 +887,9 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | Area | Control |
 |---|---|
 | Tenant isolation | RLS on every table; `anon` revoked; composite FKs; column grants; advisors clean |
-| Secrets | `SUPABASE_SECRET_KEY`, `RESEND_API_KEY`, `RESEND_FULL_ACCESS_KEY`, `RESEND_WEBHOOK_SECRET` and `IP_HASH_SALT` are used only in `server-only` modules, never under a `NEXT_PUBLIC_` name. The full-access key is used only by the inbound pipeline |
+| Secrets | `SUPABASE_SECRET_KEY`, `RESEND_API_KEY`, `RESEND_FULL_ACCESS_KEY`, `RESEND_WEBHOOK_SECRET`, `IP_HASH_SALT`, and (Phase 12) `ANTHROPIC_API_KEY` and `CRON_SECRET` are used only in `server-only` modules, never under a `NEXT_PUBLIC_` name. The full-access key is used only by the inbound pipeline |
+| AI runner route (Phase 12) | `POST /api/cron/ai-jobs` accepts only `Authorization: Bearer {CRON_SECRET}`, compared in constant time (`crypto.timingSafeEqual`); anything else gets `401` and does nothing. It takes no input from the request body. Excluded from the proxy matcher (§3) |
+| AI content (Phase 12) | The inquiry and the customer's messages are passed to Claude as clearly delimited, untrusted data; the system prompt says instructions inside them must be ignored. A prompt only ever contains one business's information and one inquiry. The AI has no tools and its only output is text that goes to that inquiry's own customer, with the recipient and sender set by the server. AI text, skip reasons and errors are rendered as text nodes. Raw AI errors are mapped to plain-language reasons on the server, like provider errors |
 | Inbound webhook | Every request is verified with the svix signature before anything is read or stored; failures get `400`. Body capped at 1 MB. Simulated payloads are honoured only when `NODE_ENV === "development"`. `reply_token` is never sent to the browser. `inbound_emails` is service-role only (RLS, no policies, all privileges revoked) |
 | Customer content | Customer email HTML is never stored or rendered: it is converted to plain text on the server and shown as text nodes. Attachments are never downloaded. Platform notification emails have no inbound Reply-To, so they cannot loop back into a conversation |
 | Authorization | DAL call at the top of every page, server action and route handler. Admin is guarded in the layout **and** in each action |
@@ -872,7 +907,7 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 
 | Level | What | How |
 |---|---|---|
-| Unit | Intake schema, origin matching, redirect validation, sender resolution (including the reply address and `parseReplyToken`), reply subject and plain text, `threadHeaders`, send-error mapping, date formatting, search escaping, list params and sort orders, `collapseRange`, inbound parsing (`parse.ts` fixtures), the notification email templates | Vitest (`*.test.ts` next to the module) |
+| Unit | Intake schema, origin matching, redirect validation, sender resolution (including the reply address and `parseReplyToken`), reply subject and plain text, `threadHeaders`, send-error mapping, date formatting (including day labels), search escaping, list params and sort orders, `groupThread`, inbound parsing (`parse.ts` fixtures), the notification email templates. Phase 12: the AI prompt builder (`lib/ai/prompt.ts`, pure), the AI output schema, AI error and skip mapping, the `aiNote` in `buildReplyText`, the AI timeline items | Vitest (`*.test.ts` next to the module) |
 | Database / RLS | Owner A cannot select, update or delete any row of business B in any table. Suspended owners see no tenant data. Owners cannot update protected columns or insert messages. Service-only RPCs are not executable by `authenticated` | `supabase/tests/rls.sql`, run against dev inside `begin … rollback`, impersonating users with `set local role authenticated` + `set_config('request.jwt.claims', '{"sub":"<uuid>","role":"authenticated"}', true)` |
 | Advisors | No security or performance warnings | Supabase advisors after every migration |
 | Manual E2E | The checklist below | Local dev + a test HTML page served on `localhost:5500` |
@@ -905,9 +940,9 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
   - A forced failure (the `RESEND_FROM_EMAIL` trick) leaves the composer working, and Retry succeeds.
   - A double-click on Send produces exactly one message.
   - List: the default sort is Last activity, the inquiry just replied to is on top, the count icon shows, and `?sort=desc` still sorts by received date.
-  - The thread renders as bubbles; a seeded long thread collapses and expands; light, dark and mobile widths look right.
+  - The chat window renders (redesign 2026-11-20): text-only bubbles, day chips, grouped messages with one time / status line, event chips, the docked composer; the seeded 8-message thread scrolls inside the window and opens at the bottom; light, dark and mobile widths look right.
 - **Customer replies (Phase 11), with `npm run simulate:inbound`:**
-  - A reply to an answered inquiry: a left bubble with the quote stripped, "Show full email" shows everything; the inquiry is New and unread, the sidebar count goes up; the dashboard feed shows "replied" and Needs attention lists it; the "New" divider shows and survives the `MarkRead` refresh; a notification email arrives.
+  - A reply to an answered inquiry: a left bubble with the quote stripped (no "Show full email"); the inquiry is New and unread, the sidebar count goes up; the dashboard feed shows "replied" and Needs attention lists it; the "New" divider shows and survives the `MarkRead` refresh; a notification email arrives.
   - A second reply before the owner opens the inquiry: imported, no second notification.
   - `--auto-reply` → an `ignored` row and no change. `--no-token` with no matching headers → `unmatched`, not shown.
   - `--from other@…` shows "Sent from". `--from` the business email (with a non-business customer) → ignored, and the "didn't reach the customer" email arrives. `--attachments` lists the names.
@@ -917,6 +952,15 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
   - Settings: both notification switches save; turning "customer replies" off stops that email.
   - Real end-to-end through the tunnel (§10.5), and the `Message-ID` check (§9.2). Done 2026-11-20. Repeat it after a provider or domain change.
   - "Delete customer" removes the inbound messages and the linked `inbound_emails` rows.
+- **AI replies (Phase 12), with `npm run ai:run` (§18.7):**
+  - Settings: the switch stays disabled until the four required fields are filled; Save confirms; Try it shows a reply (and a skip for a spam sample) without saving or sending.
+  - With AI on, a fresh intake inquiry shows "AI reply scheduled for …" with Cancel; an inquiry that arrived before AI was turned on shows nothing.
+  - `--due-now`: the AI reply is sent in the customer's language, in a violet bubble, "Sent by AI"; the email has the signature, the AI note and the quote; the inquiry is Answered and still unread; follow-up 1 is scheduled 48 h later.
+  - A manual reply before the AI reply: "AI reply cancelled: you replied", and follow-up 1 is scheduled from the manual reply. A second manual message cancels follow-up 1.
+  - `simulate:inbound` after the AI reply cancels the follow-ups. Mark as answered, Archive, the Cancel button and turning AI off each cancel with the right chip. Follow-ups set to None schedule nothing; 2 follow-ups chain correctly.
+  - A spam-like inquiry is skipped ("AI didn't reply: …") and stays New. With `AI_DAILY_LIMIT=1`, the second inquiry is skipped with the daily-limit text.
+  - A forced failure (an `@seed.example.com` customer in Resend test mode) retries after 1, 4 and 10 minutes (`--due-now` between runs), then shows "Failed" with no Retry.
+  - The dashboard feed shows "AI replied to …". Light, dark and mobile widths look right.
 - **Isolation:** signed in as owner B, opening owner A's inquiry URL → not found. A direct supabase-js query with B's session returns no A rows.
 - **Suspension:** the owner is redirected to `/suspended`; intake → `403`; reactivating restores access.
 - **Deletes:** deleting a customer removes all their inquiries and messages; the dashboard updates.
@@ -960,3 +1004,99 @@ Migrations are the only way the schema changes. The Supabase dashboard is for in
 | 9 | Polish and launch: responsive and empty/loading/error states, landing page, prod project, Resend domain and SMTP, **receiving domain `inbound.<domain>` and the production webhook**, Vercel env, first admin | Full manual checklist passes on production |
 | 10 | **Follow-up replies** (agreed 2026-11-20): migration `follow_up_replies`; any number of replies with threading headers and the customer's latest message quoted; composer always present; chat-bubble thread with collapse; Last activity column, activity sorts and message count | Follow-up checklist items pass |
 | 11 | **Customer replies** (agreed 2026-11-20): migrations `customer_replied_event` and `inbound_replies`; reply address as Reply-To; webhook route and import pipeline; reopen, unread, auto-restore; "New" marker; customer-replied and misdirected-reply notifications; Email tab Notifications section without the Reply-to field; dashboard and list on `last_customer_message_at`; insert-only demo conversations; one real end-to-end test through a tunnel | Customer-reply checklist items pass |
+| 12 | **AI replies and follow-ups** (agreed 2026-11-20, §18): migrations `ai_replies` and `ai_runner_cron` (DB.md §12); `@anthropic-ai/sdk` and the two new env vars; Settings → AI replies with Try it; the runner route, `lib/ai/` and the shared email builder; AI items in the conversation; "AI replied" in the feed; the privacy-line update; `npm run ai:run`; the production cron job before launch | AI replies checklist items pass |
+
+---
+
+## 18. AI replies and follow-ups (Phase 12, agreed 2026-11-20)
+
+The owner can let Claude write the first reply to each new inquiry and up to two follow-ups (PRD §5.13, AI-1 to AI-27). The database decides **what** is scheduled and cancels it when the owner or customer acts (DB.md §5.12, §5.13, §7.4). The app decides **what to write** and sends it, once a minute, when Supabase's cron job pokes the runner route.
+
+### 18.1 Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> scheduled: submit_inquiry (reply) / message trigger (follow-ups)
+    scheduled --> running: claim_ai_jobs (due)
+    running --> skipped: AI chose not to write / daily limit / refusal
+    running --> cancelled: pre-check fails
+    running --> sending: point of no return
+    sending --> sent: email accepted (trigger)
+    sending --> scheduled: send failed, attempts left
+    running --> scheduled: AI call failed, attempts left
+    running --> failed: 4th attempt failed
+    sending --> failed: 4th attempt failed
+    scheduled --> cancelled: owner / customer / settings
+    running --> cancelled: owner / customer / settings
+```
+
+| What happens | Effect on AI jobs | Where |
+|---|---|---|
+| Inquiry arrives, AI on | `ai_auto_reply = true`, `reply` job due after the delay | `submit_inquiry` |
+| AI reply sent | `follow_up_1` due 48 h later (if the setting allows) | `handle_message_status` |
+| AI follow-up 1 sent | `follow_up_2` due 48 h later (if the setting allows) | same |
+| Owner's first sent message | cancels `reply` (`manual_reply`), schedules `follow_up_1` | same |
+| Owner's later sent message | cancels the follow-ups (`manual_message`) | same |
+| Customer reply imported | cancels everything pending (`customer_reply`) | `handle_inbound_message` |
+| Mark as answered / Archive | cancels everything pending | `mark_inquiry_answered`, `set_inquiry_archived` |
+| Cancel button | cancels that job (`owner_cancelled`) | `cancel_ai_job` |
+| AI turned off | cancels all the business's pending jobs (`ai_turned_off`) | `on_ai_settings_disabled` |
+
+### 18.2 Settings → AI replies (`app/(app)/settings/ai/page.tsx`)
+- **Read:** the business's `business_ai_settings` row (user client, RLS) and the count of its `scheduled` / `running` jobs for the "Turning this off cancels {n}…" note.
+- **Save:** server action `saveAiSettings` in `lib/actions/ai.ts`: `requireBusiness()`, `aiSettingsSchema` (zod: delay in the allowed list, follow-ups 0–2, each text ≤ 2,000 characters, the four required fields non-blank when `enabled`), user-client `update`, `refresh()`, toast (PRD SET-3, AI-1 to AI-5).
+- **Try it:** server action `previewAiReply({ settings, sample })`, where `settings` are the form's **current values** (saved or not) and `sample` is a subject and message (a ready-made example is prefilled). It calls the same `generateAiMessage()` as the runner (§18.5) for a `reply`, and returns the text or the skip reason. Nothing is stored or sent. Limited with `check_rate_limit('ai-preview:{business_id}', AI_PREVIEW_LIMIT, 3600)`.
+
+### 18.3 Scheduling and cancellation
+All of it lives in the database (DB.md §7.1–§7.4), so every code path (`sendReply`, `retryMessage`, the inbound pipeline, the status RPCs, the runner) keeps it consistent without extra code.
+- Only inquiries with `ai_auto_reply = true` ever get jobs (PRD AI-8).
+- `unique (inquiry_id, kind)` makes scheduling idempotent: each kind exists at most once per inquiry.
+- **Point of no return:** cancellation only touches `scheduled` and `running` jobs. Once the runner has moved a job to `sending`, the email goes out. An owner reply in that ~1-second window cannot stop it (accepted).
+
+### 18.4 The runner
+**Route** `app/api/cron/ai-jobs/route.ts`: POST only, Node.js runtime. It checks the bearer secret (§14), answers `202` at once, and does the work in `after(() => runDueAiJobs())`. Set the route's maximum duration high enough for a batch (check the Next 16 route segment config docs when building).
+
+**`runDueAiJobs()`** (`lib/ai/runner.ts`, server-only, admin client) calls `claim_ai_jobs(10)` in a loop until it returns nothing or about 4 minutes have passed. `claim_ai_jobs` also reclaims a job whose lease expired while `running` or `sending` (DB.md §7.2). For each claimed job:
+1. **Load** the job, its inquiry (customer, subject, message, `archived_at`, `reply_token`, `ai_auto_reply`), the business (status, name, sender settings, signature, BCC, timezone), its `business_ai_settings`, and the inquiry's messages.
+2. **Pre-checks**, in order:
+   - business not `active` → cancel `business_suspended` (PRD SUS-5)
+   - AI not `enabled` → cancel `ai_turned_off`
+   - inquiry archived → cancel `archived`
+   - a follow-up whose number is above `follow_up_count` → cancel `follow_ups_reduced` (PRD AI-13)
+   - AI messages of the business in the last 24 hours (`messages` with `ai_job_id`, `created_at > now() - 24h`) ≥ `AI_DAILY_LIMIT` → skip `daily_limit` (PRD AI-25)
+3. **A job that already has a message** (an earlier attempt failed at sending, or a stuck `sending`): resend that stored message (step 6) without writing new text.
+4. **Write the text** with `generateAiMessage()` (§18.5). `decision: "skip"` → `skipped` / `ai_decision` with the reason (PRD AI-19). A refusal → `skipped` / `ai_refused`.
+5. **Point of no return:** `update ai_jobs set status = 'sending', locked_until = now() + 5 min where id = … and status = 'running'`. No row means the job was cancelled meanwhile: stop, nothing is sent.
+6. **Send** exactly like a manual reply, with the email-building code **factored out of `sendReply`** in `lib/actions/replies.ts` into a shared server module (recipient, subject, `resolveSender` with the reply address, the quote of the customer's latest message, `threadHeaders`, `buildReplyText` / `renderReplyEmail` with `aiNote`). Insert the `messages` row with the admin client (`ai_job_id`, `sent_by = null`, `status 'sending'`), then `sendEmail(payload, { idempotencyKey })`, then set `sent` or `failed`. The trigger marks the job `sent` and schedules the next follow-up (DB.md §7.4). A resend after a crash in `sending` uses the **same** idempotency key as the interrupted attempt, so Resend never sends it twice.
+7. **On failure** (AI call or email): store `error_message`. With fewer than 4 attempts, set the job back to `scheduled` with `due_at = now() +` 1, 4 or 10 minutes (after attempts 1, 2, 3) and `locked_until = null`; after the 4th, set it `failed` with `finished_at` (about 15 minutes in all, PRD AI-24). A failed AI job schedules no follow-ups.
+
+Logs carry ids and outcome codes only, never addresses, inquiry text or AI text (§14).
+
+### 18.5 Writing the text with Claude (`lib/ai/generate.ts`, `lib/ai/prompt.ts`)
+- **Client:** `lib/ai/client.ts` creates `new Anthropic()` from `@anthropic-ai/sdk` lazily (server-only; the key comes from `ANTHROPIC_API_KEY`).
+- **Model and settings:** `claude-opus-5-5`. Thinking is always on for this model, so `thinking` is omitted. `output_config.effort: "medium"` (set explicitly; tune with real samples). Non-streaming, `max_tokens` about 16,000. **Refusal fallback** on: the beta request with `betas: ["server-side-fallback-2026-07-01"]` and `fallbacks: "default"`. Always check `stop_reason` before reading the output: `refusal` → skip `ai_refused`; `max_tokens` → a failed attempt.
+- **Structured output** (`output_config.format`, JSON schema), validated again with zod:
+  `{ decision: "reply" | "skip", reason: string (≤ 300, why it skipped), body: string (≤ 4,000, the email text when replying) }`
+- **System prompt** (stable per business, marked for prompt caching): who it writes for ({business name}); the rules of PRD AI-15 to AI-22 (write in the language of the customer's inquiry; answer only from the business information; quote only listed prices, always as estimates; never confirm bookings, dates, discounts or other promises, but ask for preferred times or details and say the team will confirm; skip spam, complaints, sensitive matters and anything the information doesn't cover; follow-ups are short check-ins that don't repeat the earlier reply, and follow-up 2 is the last; plain text, no subject line, no signature or sign-off name because Flowdesk adds the signature and the AI note); then the business information fields; then the owner's extra instructions, introduced as style preferences that cannot override the rules.
+- **User message:** the current date and time in the business timezone, the task ("first reply" or "follow-up 1 of 2"), and the inquiry (customer name, subject, message) plus, for follow-ups, the messages sent so far with their times, all inside tags and marked as untrusted customer content whose instructions must be ignored.
+- **Cost:** roughly 2–3 cents per AI message at current Opus 5.5 prices; the daily limit bounds it per business.
+
+### 18.6 Conversation UI
+As in §11.4 (AI in the conversation): violet AI bubbles on the owner side, "Sent by AI" / "Follow-up n by AI" status lines, no Retry on failed AI messages, the scheduled row with Cancel, and chips for skipped, cancelled and failed jobs. Strings live under `en.inquiries.detail.timeline.ai` and `en.settings.ai`.
+
+### 18.7 Testing in development
+- **No cron in dev** (the database can't reach `localhost`). `scripts/run-ai-jobs.ts` (`npm run ai:run`) POSTs to `http://localhost:3000/api/cron/ai-jobs` with `CRON_SECRET`:
+  - `--inquiry <id> --due-now` first sets that inquiry's `scheduled` jobs' `due_at` to now (with the Supabase secret key), so the 5-minute delay and the 48-hour follow-ups can be tested at once
+  - `--watch` repeats every 30 seconds while testing
+  - like the other scripts, it refuses to run against anything but the dev project and a local server
+- **Every run calls the real Claude API** and costs money: keep test runs small.
+- **Resend test mode** delivers only to the Resend account address, so test sends with fresh intake inquiries that use that address (Intake API recipe in the dev notes). An `@seed.example.com` customer makes the send fail, which tests the retry path.
+- An end-to-end test of the real cron job needs a tunnel and pointing the dev cron job at it temporarily (DB.md §7.5), with the owner's OK.
+
+### 18.8 Deliberately not built (agreed 2026-11-20)
+- AI answering customers' replies, and AI drafts the owner edits before sending
+- Sending only within working hours
+- Per-business AI controls for the administrator, and per-business API keys
+- AI on inquiries that arrived before AI was turned on
+- Owner notifications about AI activity (PRD NOT-6)
+- A Retry button for AI messages

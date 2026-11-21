@@ -141,6 +141,8 @@ export const en = {
     hours: (n: number) => (n === 1 ? "1 hour" : `${n} hours`),
     days: (n: number) => (n === 1 ? "1 day" : `${n} days`),
     ago: (age: string) => `${age} ago`,
+    today: "Today",
+    yesterday: "Yesterday",
   },
 
   // Public intake API (Tech.md §7). These messages are shown to website visitors.
@@ -321,37 +323,20 @@ export const en = {
         cancel: "Cancel",
       },
       composer: {
-        heading: "Reply",
-        to: "To",
-        from: "From",
-        subject: "Subject",
         label: "Your reply",
         placeholder: (name: string) => `Write your reply to ${name || "the customer"}…`,
         counter: (length: number, max: number) =>
           `${length.toLocaleString("en-GB")} / ${max.toLocaleString("en-GB")}`,
-        signatureNote: {
-          original: "Added below your reply, followed by the customer's original message:",
-          latestReply: "Added below your reply, followed by the customer's latest reply:",
-        },
-        shortcut: "Ctrl + Enter to send",
         send: "Send reply",
+        sendHint: "Send (Ctrl+Enter)",
         sending: "Sending…",
-      },
-      original: {
-        heading: "Original message",
-        via: (website: string) => `via ${website}`,
+        archived: "This inquiry is archived. Restore it to reply.",
       },
       timeline: {
         label: "Conversation",
-        you: "You",
-        showEarlier: (count: number) =>
-          count === 1 ? "Show 1 earlier message" : `Show ${count} earlier messages`,
-        hideEarlier: "Hide earlier messages",
+        customerWrote: (name: string) => `${name || "The customer"} wrote:`,
+        youWrote: "You wrote:",
         newMarker: "New",
-        showFullEmail: "Show full email",
-        hideFullEmail: "Hide full email",
-        failedWith: (reason: string) => `Failed: ${reason}`,
-        failedUnknownReason: "Failed",
         states: {
           sent: "Sent",
           failed: "Failed",

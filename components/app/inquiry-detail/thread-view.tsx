@@ -1,11 +1,7 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { RiArrowDownSLine } from "@remixicon/react";
-import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Separator } from "@/components/ui/separator";
-import { collapseRange } from "@/lib/inquiry-timeline";
 import { en } from "@/lib/strings/en";
 import { cn } from "@/lib/utils";
 
@@ -13,15 +9,23 @@ const t = en.inquiries.detail.timeline;
 
 export type ThreadEntry = {
   key: string;
-  /** 0 = the original inquiry, then 1, 2, … for each reply in order; null for a status event. */
-  message: number | null;
-  /** The server-rendered bubble or event row. */
+  /** Which side a message is on; null for a status event (a centred chip). */
+  side: "customer" | "owner" | null;
+  /** The day chip shown before this entry, when it starts a new day. */
+  day?: ReactNode;
+  /** The server-rendered bubble or status chip. */
   node: ReactNode;
+  /** The time / status line under a message bubble. */
+  meta?: ReactNode;
+  /** Show `meta` even inside a group: a failed or unknown reply, or a reply with notes. */
+  metaAlways?: boolean;
+  /** The last message of its group (`groupThread()` in lib/inquiry-timeline.ts). */
+  groupEnd: boolean;
 };
 
-// The client part of the conversation thread (PRD DET-4a to DET-4c, Tech.md §11.4). The bubbles are
-// rendered on the server and passed in; this component only decides what is collapsed, where the
-// "New" marker goes, and where the page scrolls when it opens.
+// The scrolling part of the chat window (PRD DET-4b, DET-4c, DET-4f; Tech.md §11.4). The bubbles are
+// rendered on the server and passed in; this component places the "New" marker, decides which time
+// lines show inside a group, and scrolls the window (never the page).
 export function ThreadView({
   entries,
   firstNewKey = null,
@@ -31,78 +35,74 @@ export function ThreadView({
   firstNewKey?: string | null;
 }) {
   // Captured once. Opening an unread inquiry marks it read, and that refresh re-renders the page
-  // without a first-new entry, which would drop the marker and collapse the new message again.
+  // without a first-new entry, which would drop the marker.
   const [newKey] = useState(firstNewKey);
-  const [open, setOpen] = useState(false);
-  const listRef = useRef<HTMLOListElement>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const markerRef = useRef<HTMLLIElement>(null);
-  const latestRef = useRef<HTMLLIElement>(null);
+  // The last entry we scrolled for. Set on the first run, so React's dev double-run does not
+  // scroll twice, and a re-render with the same entries (the MarkRead refresh) does not scroll.
+  const scrolledFor = useRef<string | null>(null);
+  const lastKey = entries.at(-1)?.key ?? null;
 
-  const firstNewMessage = entries.find((entry) => entry.key === newKey)?.message ?? null;
-  const range = collapseRange(
-    entries.map((entry) => entry.message),
-    firstNewMessage,
-  );
-  const latestIndex = entries.map((entry) => entry.message !== null).lastIndexOf(true);
-
-  // Once, when the page opens: to the "New" marker if there is one; otherwise to the latest message,
-  // but only when the thread is taller than the screen. A short thread opens at the top.
-  useEffect(() => {
-    if (markerRef.current) {
-      markerRef.current.scrollIntoView({ block: "start" });
-      return;
+  useLayoutEffect(() => {
+    const region = regionRef.current;
+    if (!region || scrolledFor.current === lastKey) return;
+    const firstRun = scrolledFor.current === null;
+    scrolledFor.current = lastKey;
+    // On open: to the "New" marker if there is one. Otherwise, and after a send or an imported
+    // reply adds a message, to the bottom.
+    if (firstRun && markerRef.current) {
+      region.scrollTop = Math.max(0, markerRef.current.offsetTop - 16);
+    } else {
+      region.scrollTop = region.scrollHeight;
     }
-    const list = listRef.current;
-    if (list && list.getBoundingClientRect().height > window.innerHeight) {
-      latestRef.current?.scrollIntoView({ block: "start" });
-    }
-  }, []);
-
-  const renderEntry = (entry: ThreadEntry, index: number) => (
-    <Fragment key={entry.key}>
-      {entry.key === newKey ? (
-        <li ref={markerRef} className="flex scroll-mt-4 items-center gap-3">
-          <Separator className="flex-1 bg-primary/40" />
-          <span className="text-xs font-medium text-primary">{t.newMarker}</span>
-          <Separator className="flex-1 bg-primary/40" />
-        </li>
-      ) : null}
-      <li ref={index === latestIndex ? latestRef : undefined} className="scroll-mt-4">
-        {entry.node}
-      </li>
-    </Fragment>
-  );
-
-  if (!range) {
-    return (
-      <ol ref={listRef} aria-label={t.label} className="flex flex-col gap-4">
-        {entries.map(renderEntry)}
-      </ol>
-    );
-  }
+  }, [lastKey]);
 
   return (
-    <ol ref={listRef} aria-label={t.label} className="flex flex-col gap-4">
-      {entries.slice(0, range.from).map((entry, i) => renderEntry(entry, i))}
-      <li>
-        <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col gap-4">
-          <div className="flex justify-center">
-            <CollapsibleTrigger render={<Button variant="outline" size="sm" />}>
-              <RiArrowDownSLine
-                data-icon="inline-start"
-                className={cn("transition-transform", open && "rotate-180")}
-              />
-              {open ? t.hideEarlier : t.showEarlier(range.hiddenMessages)}
-            </CollapsibleTrigger>
-          </div>
-          <CollapsibleContent>
-            <ol className="flex flex-col gap-4">
-              {entries.slice(range.from, range.to).map((entry, i) => renderEntry(entry, range.from + i))}
-            </ol>
-          </CollapsibleContent>
-        </Collapsible>
-      </li>
-      {entries.slice(range.to).map((entry, i) => renderEntry(entry, range.to + i))}
-    </ol>
+    <div
+      ref={regionRef}
+      role="region"
+      aria-label={t.label}
+      // Focusable so keyboard users can scroll it (it may hold no other focusable element).
+      tabIndex={0}
+      className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:ring-inset sm:px-6"
+    >
+      <ol className="flex flex-col">
+        {entries.map((entry, i) => {
+          const previous = entries[i - 1];
+          const markerHere = entry.key === newKey;
+          // Inside a group, bubbles sit close together; anything else gets the full gap.
+          const tight = !!previous && !previous.groupEnd && !entry.day && !markerHere;
+          // The marker splits a group, so the message just before it shows its time line.
+          const endsHere = entry.groupEnd || entries[i + 1]?.key === newKey;
+          const showMeta = !!entry.meta && (endsHere || entry.metaAlways);
+
+          return (
+            <Fragment key={entry.key}>
+              {entry.day ? <li className="mt-6 flex justify-center first:mt-0">{entry.day}</li> : null}
+              {markerHere ? (
+                <li ref={markerRef} className="mt-4 flex items-center gap-3">
+                  <Separator className="flex-1 bg-primary/40" />
+                  <span className="text-xs font-medium text-primary">{t.newMarker}</span>
+                  <Separator className="flex-1 bg-primary/40" />
+                </li>
+              ) : null}
+              <li
+                className={cn(
+                  "flex flex-col gap-1",
+                  tight ? "mt-1" : "mt-4 first:mt-0",
+                  entry.side === "owner" && "items-end",
+                  entry.side === "customer" && "items-start",
+                  entry.side === null && "items-center",
+                )}
+              >
+                {entry.node}
+                {showMeta ? entry.meta : null}
+              </li>
+            </Fragment>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

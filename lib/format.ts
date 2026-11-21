@@ -74,6 +74,44 @@ export function formatReceived(value: string | Date, timeZone: string, now: numb
   ).format(date);
 }
 
+/** "09:24" in the given timezone (24-hour clock). */
+export function formatTime(value: string | Date, timeZone: string): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  return formatter({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, timeZone).format(date);
+}
+
+/** The calendar day of a moment in the given timezone, as "YYYY-MM-DD". */
+export function calendarDay(value: string | Date | number, timeZone: string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  const parts = formatter({ year: "numeric", month: "2-digit", day: "2-digit" }, timeZone).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** The "YYYY-MM-DD" day before the given one (pure calendar arithmetic, no timezone). */
+function previousDay(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * The label of a day chip in the conversation (PRD DET-4a): "Today", "Yesterday", else "7 Nov",
+ * with the year ("7 Nov 2025") only when it is not the current year. All in the business timezone;
+ * `now` is passed in so callers control time.
+ */
+export function formatDayLabel(value: string | Date, timeZone: string, now: number): string {
+  const day = calendarDay(value, timeZone);
+  const today = calendarDay(now, timeZone);
+  if (day === today) return t.today;
+  if (day === previousDay(today)) return t.yesterday;
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return formatter(
+    { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) },
+    "UTC",
+  ).format(new Date(`${day}T00:00:00Z`));
+}
+
 /** "12 minutes", "5 hours" (up to 48 hours), then "3 days". `now` is passed in so callers control time. */
 export function formatAge(from: string | Date, now: number): string {
   const then = typeof from === "string" ? new Date(from).getTime() : from.getTime();
